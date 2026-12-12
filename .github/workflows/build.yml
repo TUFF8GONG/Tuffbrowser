@@ -25,10 +25,22 @@ jobs:
           gradle-version: 8.13
       # Sabit imza anahtarını GitHub Secrets'tan oluştur (güncellemeler üstüne yüklensin)
       - name: Restore keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/tuffbrowser.jks"
+        id: ks
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          KS="$RUNNER_TEMP/tuffbrowser.jks"
+          printf '%s' "$KS_B64" | tr -d ' \r\n' | base64 -d > "$KS" 2>/dev/null || true
+          if [ -s "$KS" ] && keytool -list -keystore "$KS" -storepass "$KS_PASS" -alias tuffstream >/dev/null 2>&1; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::KEYSTORE_BASE64 / KEYSTORE_PASSWORD gecersiz. Gecici debug imzasiyla derleniyor; bu APK bir sonraki surumun ustune guncellenemez."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
       - run: gradle assembleDebug --no-daemon
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/tuffbrowser.jks
+          KEYSTORE_PATH: ${{ steps.ks.outputs.ok == 'true' && format('{0}/tuffbrowser.jks', runner.temp) || '' }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
 
       # APK'yı uygulamanın sürüm numarasıyla adlandır (build.gradle.kts içindeki versionName)
