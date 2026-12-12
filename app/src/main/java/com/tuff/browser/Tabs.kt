@@ -1,0 +1,318 @@
+package com.tuff.browser
+
+import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
+
+/** Bir sekme: adres/başlık durumu ve (varsa) kendi WebView'i. */
+class Tab(val id: Int, startUrl: String) {
+    var url by mutableStateOf(startUrl)
+    var title by mutableStateOf("")
+    var progress by mutableIntStateOf(0)
+    var loading by mutableStateOf(false)
+    var canBack by mutableStateOf(false)
+    var canForward by mutableStateOf(false)
+    var desktop by mutableStateOf(Store.desktopDefault)
+    var thumb by mutableStateOf<Bitmap?>(null)
+    var findIdx by mutableIntStateOf(0)
+    var findCount by mutableIntStateOf(0)
+    var webView: WebView? = null
+    /** WebView henüz yokken yüklenecek adres */
+    var pending: String? = if (startUrl.isBlank()) null else startUrl
+    val secure: Boolean get() = url.startsWith("https://")
+}
+
+/** Uygulama genelindeki durum: sekmeler, tam ekran video, izin istekleri. */
+object Host {
+    val tabs = mutableStateListOf<Tab>()
+    var cur by mutableIntStateOf(0)
+    private var nextId = 1
+    val current: Tab? get() = tabs.getOrNull(cur)
+
+    var barVisible by mutableStateOf(true)
+    var customView by mutableStateOf<View?>(null)
+    var customCb: WebChromeClient.CustomViewCallback? = null
+
+    /** Siteden gelen izin isteği (kamera/mikrofon/konum) – arayüzde onay penceresi gösterilir. */
+    class PermAsk(val origin: String, val what: String, val allow: () -> Unit, val deny: () -> Unit)
+    var permAsk by mutableStateOf<PermAsk?>(null)
+    /** Uzun basılan bağlantı (menü gösterilir) */
+    var linkMenu by mutableStateOf<String?>(null)
+
+    // Etkinlik tarafından doldurulur
+    var fileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Unit)? = null
+    var requestPermissions: ((Array<String>, (Boolean) -> Unit) -> Unit)? = null
+    lateinit var appCtx: Context
+
+    fun newTab(url: String = "", select: Boolean = true): Tab {
+        val t = Tab(nextId++, url)
+        tabs.add(t)
+        if (select) cur = tabs.size - 1
+        return t
+    }
+    fun closeTab(t: Tab) {
+        val i = tabs.indexOf(t)
+        if (i < 0) return
+        t.webView?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
+        t.webView = null
+        tabs.removeAt(i)
+        if (tabs.isEmpty()) { newTab(""); return }
+        cur = when {
+            i < cur -> cur - 1
+            cur >= tabs.size -> tabs.size - 1
+            else -> cur
+        }
+    }
+    fun select(t: Tab) { val i = tabs.indexOf(t); if (i >= 0) { cur = i; barVisible = true } }
+    fun save() = Store.saveTabs(tabs.map { it.webView?.url ?: it.pending ?: it.url }, cur)
+    fun restore() {
+        val (urls, sel) = Store.loadTabs()
+        if (urls.isEmpty()) newTab("") else { urls.forEach { newTab(it, false) }; cur = sel.coerceIn(0, tabs.size - 1) }
+    }
+    fun open(url: String, inNewTab: Boolean = false) {
+        val u = toUrl(url)
+        if (u.isEmpty()) return
+        val t = if (inNewTab || current == null) newTab(u) else current!!
+        t.url = u
+        barVisible = true
+        val wv = t.webView
+        if (wv != null) wv.loadUrl(u) else t.pending = u
+    }
+}
+
+private fun chromeMajor(ctx: Context): String = try {
+    Regex("Chrome/(\\d+)").find(WebSettings.getDefaultUserAgent(ctx))?.groupValues?.get(1) ?: "130"
+} catch (_: Throwable) { "130" }
+
+/** Chrome'un "küçültülmüş" UA biçimi: siteler bunu normal Chrome sayar (WebView'e özel "; wv" ve "Version/4.0" yok). */
+fun userAgent(ctx: Context, desktop: Boolean): String {
+    val v = chromeMajor(ctx)
+    return if (desktop) "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$v.0.0.0 Safari/537.36"
+    else "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$v.0.0.0 Mobile Safari/537.36"
+}
+
+fun applyDesktop(tab: Tab) {
+    val wv = tab.webView ?: return
+    wv.settings.userAgentString = userAgent(wv.context, tab.desktop)
+    wv.settings.useWideViewPort = true
+    wv.settings.loadWithOverviewMode = tab.desktop
+    wv.reload()
+}
+
+private val safeSchemes = setOf("http", "https", "about", "data", "blob", "javascript", "file")
+
+@SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+fun createWebView(ctx: Context, tab: Tab): WebView {
+    val wv = WebView(ctx)
+    wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+    wv.isFocusable = true
+    wv.isFocusableInTouchMode = true
+    val s = wv.settings
+    s.javaScriptEnabled = true
+    s.domStorageEnabled = true
+    s.databaseEnabled = true
+    s.setSupportMultipleWindows(true)
+    s.javaScriptCanOpenWindowsAutomatically = true
+    s.mediaPlaybackRequiresUserGesture = false
+    s.useWideViewPort = true
+    s.loadWithOverviewMode = tab.desktop
+    s.setSupportZoom(true)
+    s.builtInZoomControls = true
+    s.displayZoomControls = false
+    s.allowFileAccess = false
+    s.allowContentAccess = false
+    s.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+    s.userAgentString = userAgent(ctx, tab.desktop)
+    if (Build.VERSION.SDK_INT >= 26) s.safeBrowsingEnabled = true
+    try {
+        // "X-Requested-With: paket adı" başlığını kaldır: bazı siteler (ör. Google girişi) bunu gömülü tarayıcı sayıp engeller
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST))
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING))
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, Store.forceDark)
+    } catch (_: Throwable) {}
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+
+    wv.setFindListener { active, count, _ -> tab.findIdx = active; tab.findCount = count }
+    wv.setOnScrollChangeListener { _, _, y, _, oy ->
+        val dy = y - oy
+        if (y < 8 || dy < -14) Host.barVisible = true else if (dy > 14) Host.barVisible = false
+    }
+
+    wv.webViewClient = object : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            if (view == null || url == null) return
+            tab.url = url; tab.loading = true; tab.progress = 5
+            tab.canBack = view.canGoBack(); tab.canForward = view.canGoForward()
+        }
+        override fun onPageFinished(view: WebView?, url: String?) {
+            if (view == null || url == null) return
+            tab.url = url; tab.loading = false; tab.progress = 100
+            tab.title = view.title ?: ""
+            tab.canBack = view.canGoBack(); tab.canForward = view.canGoForward()
+            Store.addHistory(tab.title, url)
+        }
+        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+            if (view == null || url == null) return
+            tab.url = url
+            tab.canBack = view.canGoBack(); tab.canForward = view.canGoForward()
+        }
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            if (view == null || request == null) return false
+            val u = request.url
+            val scheme = u.scheme?.lowercase() ?: return false
+            if (scheme in safeSchemes) return false
+            if (!request.isForMainFrame && !request.hasGesture()) return true
+            try {
+                val intent = if (scheme == "intent") Intent.parseUri(u.toString(), Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, u)
+                intent.addCategory(Intent.CATEGORY_BROWSABLE)
+                intent.component = null
+                intent.selector = null
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                try { ctx.startActivity(intent) }
+                catch (_: ActivityNotFoundException) {
+                    val fb = intent.getStringExtra("browser_fallback_url")
+                    if (fb != null && fb.startsWith("http")) view.loadUrl(fb)
+                    else Toast.makeText(ctx, t("Bu bağlantıyı açacak uygulama yok", "No app can open this link"), Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Throwable) {}
+            return true
+        }
+        override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
+            if (view == null || request == null || !request.isForMainFrame) return
+            val msg = error?.description?.toString() ?: ""
+            val html = """<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+                body{font-family:sans-serif;background:#0B0D2A;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;padding:24px}
+                button{margin-top:18px;padding:12px 26px;border:0;border-radius:24px;background:#7C5CFF;color:#fff;font-size:16px}
+                small{opacity:.6;margin-top:8px;word-break:break-all}</style></head><body>
+                <h2>${t("Sayfa açılamadı", "Can't open this page")}</h2><div>$msg</div><small>${request.url}</small>
+                <button onclick="location.href='${request.url.toString().replace("'", "%27")}'">${t("Tekrar dene", "Try again")}</button></body></html>"""
+            view.loadDataWithBaseURL(request.url.toString(), html, "text/html", "utf-8", request.url.toString())
+        }
+    }
+
+    wv.webChromeClient = object : WebChromeClient() {
+        override fun onProgressChanged(view: WebView?, newProgress: Int) { tab.progress = newProgress }
+        override fun onReceivedTitle(view: WebView?, title: String?) { tab.title = title ?: "" }
+        override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
+            if (resultMsg == null) return false
+            val nt = Host.newTab("", true)
+            val nw = createWebView(ctx, nt)
+            nt.webView = nw
+            val tr = resultMsg.obj as WebView.WebViewTransport
+            tr.webView = nw
+            resultMsg.sendToTarget()
+            return true
+        }
+        override fun onCloseWindow(window: WebView?) {
+            Host.tabs.firstOrNull { it.webView === window }?.let { Host.closeTab(it) }
+        }
+        override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+            if (view == null) return
+            Host.customCb?.onCustomViewHidden()
+            Host.customView = view; Host.customCb = callback
+        }
+        override fun onHideCustomView() {
+            Host.customView = null
+            Host.customCb?.onCustomViewHidden(); Host.customCb = null
+        }
+        override fun onShowFileChooser(webView: WebView?, cb: ValueCallback<Array<Uri>>?, params: FileChooserParams?): Boolean {
+            val h = Host.fileChooser ?: return false
+            if (cb == null || params == null) return false
+            h(cb, params); return true
+        }
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            if (request == null) return
+            val res = request.resources
+            val perms = mutableListOf<String>(); val names = mutableListOf<String>()
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE in res) { perms += android.Manifest.permission.CAMERA; names += t("kamera", "camera") }
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE in res) { perms += android.Manifest.permission.RECORD_AUDIO; names += t("mikrofon", "microphone") }
+            if (perms.isEmpty()) { // DRM vb. – sessizce ver
+                if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID in res) request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) else request.deny()
+                return
+            }
+            Host.permAsk = Host.PermAsk(request.origin.toString(), names.joinToString(" + "),
+                allow = {
+                    Host.requestPermissions?.invoke(perms.toTypedArray()) { ok ->
+                        if (ok) request.grant(res) else request.deny()
+                    } ?: request.deny()
+                },
+                deny = { request.deny() })
+        }
+        override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
+            if (origin == null || callback == null) return
+            Host.permAsk = Host.PermAsk(origin, t("konum", "location"),
+                allow = {
+                    Host.requestPermissions?.invoke(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION)) { ok -> callback.invoke(origin, ok, false) }
+                        ?: callback.invoke(origin, false, false)
+                },
+                deny = { callback.invoke(origin, false, false) })
+        }
+    }
+
+    wv.setDownloadListener { url, ua, cd, mime, _ ->
+        startDownload(ctx, url, ua, cd, mime)
+    }
+    wv.setOnLongClickListener {
+        val r = wv.hitTestResult
+        val link = when (r.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> r.extra
+            else -> null
+        }
+        if (link != null) { Host.linkMenu = link; true } else false
+    }
+    return wv
+}
+
+fun startDownload(ctx: Context, url: String, ua: String?, cd: String?, mime: String?) {
+    if (url.startsWith("blob:") || url.startsWith("data:")) {
+        Toast.makeText(ctx, t("Bu indirme türü desteklenmiyor", "This kind of download isn't supported"), Toast.LENGTH_SHORT).show(); return
+    }
+    fun go() {
+        try {
+            val name = URLUtil.guessFileName(url, cd, mime)
+            val req = DownloadManager.Request(Uri.parse(url))
+                .setMimeType(mime)
+                .addRequestHeader("User-Agent", ua ?: "")
+                .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+            Toast.makeText(ctx, t("İndiriliyor: ", "Downloading: ") + name, Toast.LENGTH_SHORT).show()
+        } catch (e: Throwable) {
+            Toast.makeText(ctx, t("İndirilemedi", "Download failed"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (Build.VERSION.SDK_INT <= 28) {
+        Host.requestPermissions?.invoke(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (ok) go() } ?: go()
+    } else go()
+}
