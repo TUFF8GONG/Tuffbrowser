@@ -49,13 +49,13 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            androidx.compose.runtime.LaunchedEffect(Host.customView) { setImmersive(Host.customView != null) }
+            androidx.compose.runtime.LaunchedEffect(Host.customView) { applyImmersive(Host.customView != null) }
             BrowserScreen(onSync = { startSync() })
         }
         handleIntent(intent)
     }
 
-    private fun setImmersive(on: Boolean) {
+    private fun applyImmersive(on: Boolean) {
         val c = WindowInsetsControllerCompat(window, window.decorView)
         if (on) { c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; c.hide(WindowInsetsCompat.Type.systemBars()) }
         else c.show(WindowInsetsCompat.Type.systemBars())
