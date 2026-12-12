@@ -13,12 +13,12 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1.2"   // her teslimde elle artırılır
+        versionName = "0.1.3"   // her teslimde elle artırılır
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     // Sabit imza: anahtar repoda tutulmaz, GitHub Secrets'tan gelir. Yoksa debug anahtarı.
-    val ksPath = System.getenv("KEYSTORE_PATH")
+    val ksPath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
     if (ksPath != null) {
         signingConfigs {
             create("fixed") {
