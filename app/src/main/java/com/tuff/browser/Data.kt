@@ -38,6 +38,7 @@ object Store {
 
     var searchEngine by mutableStateOf(0)
     var lens by mutableStateOf(true)
+    var liftFixed by mutableStateOf(true)     // sabit alt öğeleri çubuğun üstüne taşı
     var glassMode by mutableStateOf(0)        // 0 canlı, 1 anlık görüntü
     var desktopDefault by mutableStateOf(false)
     var forceDark by mutableStateOf(false)
@@ -52,6 +53,7 @@ object Store {
         searchEngine = prefs.getInt("engine", 0).coerceIn(0, SEARCH_ENGINES.size - 1)
         lens = prefs.getBoolean("lens", true)
         glassMode = prefs.getInt("glassMode", 0).coerceIn(0, 1)
+        liftFixed = prefs.getBoolean("liftFixed", true)
         desktopDefault = prefs.getBoolean("desktop", false)
         forceDark = prefs.getBoolean("forceDark", false)
         theme = prefs.getInt("theme", 0)
@@ -76,7 +78,7 @@ object Store {
     }
 
     fun savePrefs() {
-        prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putInt("glassMode", glassMode).putBoolean("desktop", desktopDefault)
+        prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putInt("glassMode", glassMode).putBoolean("liftFixed", liftFixed).putBoolean("desktop", desktopDefault)
             .putBoolean("forceDark", forceDark).putInt("theme", theme).putString("home", homepage)
             .putLong("lastSync", lastSync).putBoolean("syncOn", syncOn).apply()
     }

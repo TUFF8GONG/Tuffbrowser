@@ -45,6 +45,8 @@ class Tab(val id: Int, startUrl: String) {
     var findIdx by mutableIntStateOf(0)
     var findCount by mutableIntStateOf(0)
     var webView: WebView? = null
+    /** Alttaki cam çubuğun sayfa üstündeki yüksekliği (CSS px); sabit alt öğeler bu kadar yukarı taşınır */
+    var barInset = 96
     /** WebView henüz yokken yüklenecek adres */
     var pending: String? = if (startUrl.isBlank()) null else startUrl
     val secure: Boolean get() = url.startsWith("https://")
@@ -187,7 +189,9 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
             tab.title = view.title ?: ""
             tab.canBack = view.canGoBack(); tab.canForward = view.canGoForward()
             Store.addHistory(tab.title, url)
+            injectBarInset(view, tab)
         }
+        override fun onPageCommitVisible(view: WebView?, url: String?) { if (view != null) injectBarInset(view, tab) }
         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
             if (view == null || url == null) return
             tab.url = url
@@ -322,4 +326,35 @@ fun startDownload(ctx: Context, url: String, ua: String?, cd: String?, mime: Str
     if (Build.VERSION.SDK_INT <= 28) {
         Host.requestPermissions?.invoke(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (ok) go() } ?: go()
     } else go()
+}
+
+
+/** Sayfadaki "position:fixed; bottom:…" öğeleri (çerez penceresi, sohbet balonu…) cam çubuğun üstünde kalsın diye yukarı iter. */
+private const val BAR_JS = """(function(b){
+ if(window.__tuffBar){window.__tuffBar(b);return;}
+ var bar=b,pend=false;
+ function one(el){
+  var cs=getComputedStyle(el);
+  if(cs.position!=='fixed'||cs.bottom==='auto')return;
+  var o=el.__tb;
+  if(o===undefined){var cur=parseFloat(cs.bottom);if(!(cur<160))return;o=el.__tb=cur;}
+  var want=(o+bar)+'px';
+  if(el.style.getPropertyValue('bottom')!==want||el.style.getPropertyPriority('bottom')!=='important')el.style.setProperty('bottom',want,'important');
+ }
+ function scan(){pend=false;var all=document.body?document.body.getElementsByTagName('*'):[];for(var i=0;i<all.length&&i<4000;i++){try{one(all[i])}catch(e){}}}
+ function sched(){if(!pend){pend=true;setTimeout(scan,250);}}
+ try{new MutationObserver(sched).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});}catch(e){}
+ window.__tuffBar=function(n){bar=n;scan();};
+ scan();
+})(__BAR__);"""
+
+fun injectBarInset(wv: WebView, tab: Tab) {
+    val px = if (Store.liftFixed) tab.barInset else 0
+    try { wv.evaluateJavascript(BAR_JS.replace("__BAR__", px.toString()), null) } catch (_: Throwable) {}
+}
+
+fun updateBarInset(tab: Tab, px: Int) {
+    tab.barInset = px
+    val v = if (Store.liftFixed) px else 0
+    try { tab.webView?.evaluateJavascript("window.__tuffBar&&window.__tuffBar($v)", null) } catch (_: Throwable) {}
 }

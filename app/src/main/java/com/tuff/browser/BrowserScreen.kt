@@ -166,6 +166,12 @@ fun BrowserScreen(onSync: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf<String?>(null) }
     var find by remember { mutableStateOf<String?>(null) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val navDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
+    val barUp = Host.barVisible
+    LaunchedEffect(tab?.id, barUp, editing, navDp, Store.liftFixed) {
+        tab?.let { updateBarInset(it, (navDp + if (barUp && !editing) 78f else 48f).toInt()) }
+    }
 
     BackHandler(enabled = Host.customView != null) { Host.customCb?.onCustomViewHidden(); Host.customView = null; Host.customCb = null }
     BackHandler(enabled = Host.customView == null && (menuOpen || panel != null || editing || find != null || Host.linkMenu != null)) {
@@ -912,6 +918,7 @@ private fun SettingsPanel(onSync: () -> Unit) {
                     Text(t("Sayfa üstünde cam yöntemi", "Glass method over pages"), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
                     chips(listOf(t("Canlı", "Live"), t("Anlık görüntü", "Snapshot")), Store.glassMode) { Store.glassMode = it }
                 }
+                toggle(t("Çerez/açılır pencereleri çubuğun üstüne taşı", "Lift page popups above the bar"), Store.liftFixed) { Store.liftFixed = it }
                 toggle(t("Sayfaları karart (deneysel)", "Dark web pages (experimental)"), Store.forceDark) { Store.forceDark = it; Host.tabs.forEach { tb ->
                     try { if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) tb.webView?.let { w -> androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, it) } } catch (_: Throwable) {}
                 } }
@@ -947,6 +954,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.7", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.8", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }
