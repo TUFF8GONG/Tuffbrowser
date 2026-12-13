@@ -139,11 +139,18 @@ fun BrowserScreen(onSync: () -> Unit) {
     val tab = Host.current
     val webShowing = tab != null && (tab.webView != null || tab.url.isNotBlank())
     // WebView'i iki kez çizmek titreme yapıyor. Bunun yerine sayfanın küçük bir anlık görüntüsü alınıp cam o görüntüyü bulanıklaştırıyor.
+    val glassOn = Store.lens && android.os.Build.VERSION.SDK_INT >= 31
+    val webLive = webShowing && glassOn && Store.glassMode == 0
+    val webSnap = webShowing && glassOn && Store.glassMode == 1
+    val act = ctx as? android.app.Activity
+    androidx.compose.runtime.SideEffect {
+        act?.window?.let { w -> androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightStatusBars = !(if (webShowing) dark else true) }
+    }
     val snap = remember { mutableStateOf<ImageBitmap?>(null) }
     val snapBd = rememberLayerBackdrop { drawRect(pageBg); drawContent() }
     val snapReady by remember { androidx.compose.runtime.derivedStateOf { snap.value != null } }
-    LaunchedEffect(webShowing, tab?.id, Store.lens, pageBg) {
-        if (!webShowing || !Store.lens || android.os.Build.VERSION.SDK_INT < 31) { snap.value = null; return@LaunchedEffect }
+    LaunchedEffect(webSnap, tab?.id, pageBg) {
+        if (!webSnap) { snap.value = null; return@LaunchedEffect }
         while (true) {
             val cur = Host.current
             val wv = cur?.webView
@@ -178,13 +185,14 @@ fun BrowserScreen(onSync: () -> Unit) {
     CompositionLocalProvider(LocalIsDark provides dark) {
         Box(Modifier.fillMaxSize().background(pageBg)) {
             // 0) Sayfa anlık görüntüsü: WebView'in altında, yalnızca cam için örneklenir
-            if (webShowing) Box(Modifier.fillMaxSize().layerBackdrop(snapBd)) { SnapLayer(snap) }
+            if (webSnap) Box(Modifier.fillMaxSize().layerBackdrop(snapBd)) { SnapLayer(snap) }
             // 1) İçerik (cam yüzeylerin örnekleyeceği katman)
-            Box(Modifier.fillMaxSize().then(if (webShowing) Modifier else Modifier.layerBackdrop(bd))) {
+            Box(Modifier.fillMaxSize().then(if (webShowing && !webLive) Modifier else Modifier.layerBackdrop(bd))) {
                 if (tab != null && (tab.webView != null || tab.url.isNotBlank())) {
                     androidx.compose.runtime.key(tab.id) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().statusBarsPadding(),
+                            update = { v -> v.setLayerType(if (Store.glassMode == 0 && Store.lens) android.view.View.LAYER_TYPE_HARDWARE else android.view.View.LAYER_TYPE_NONE, null) },
                             factory = { c ->
                                 val wv = tab.webView ?: createWebView(c, tab).also { tab.webView = it }
                                 (wv.parent as? ViewGroup)?.removeView(wv)
@@ -199,7 +207,7 @@ fun BrowserScreen(onSync: () -> Unit) {
             }
 
             // 2) Cam arayüz
-            CompositionLocalProvider(LocalBackdrop provides (if (webShowing) (if (snapReady) snapBd else null) else bd)) {
+            CompositionLocalProvider(LocalBackdrop provides (if (!webShowing || webLive) bd else if (webSnap && snapReady) snapBd else null)) {
                 if (find != null && tab != null) {
                     Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()) { FindBar(tab, find!!, { find = it }, { tab.webView?.clearMatches(); find = null }) }
                 }
@@ -900,6 +908,10 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 Text(t("Görünüm", "Appearance"), color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 chips(listOf(t("Sistem", "System"), t("Açık", "Light"), t("Koyu", "Dark")), Store.theme) { Store.theme = it }
                 toggle(t("Gerçek cam bulanıklığı (Android 12+)", "Real glass blur (Android 12+)"), Store.lens) { Store.lens = it }
+                if (Store.lens) {
+                    Text(t("Sayfa üstünde cam yöntemi", "Glass method over pages"), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
+                    chips(listOf(t("Canlı", "Live"), t("Anlık görüntü", "Snapshot")), Store.glassMode) { Store.glassMode = it }
+                }
                 toggle(t("Sayfaları karart (deneysel)", "Dark web pages (experimental)"), Store.forceDark) { Store.forceDark = it; Host.tabs.forEach { tb ->
                     try { if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) tb.webView?.let { w -> androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(w.settings, it) } } catch (_: Throwable) {}
                 } }
@@ -935,6 +947,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.6", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.7", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

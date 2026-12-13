@@ -38,6 +38,7 @@ object Store {
 
     var searchEngine by mutableStateOf(0)
     var lens by mutableStateOf(true)
+    var glassMode by mutableStateOf(0)        // 0 canlı, 1 anlık görüntü
     var desktopDefault by mutableStateOf(false)
     var forceDark by mutableStateOf(false)
     var theme by mutableStateOf(0)            // 0 sistem, 1 açık, 2 koyu
@@ -50,6 +51,7 @@ object Store {
         prefs = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         searchEngine = prefs.getInt("engine", 0).coerceIn(0, SEARCH_ENGINES.size - 1)
         lens = prefs.getBoolean("lens", true)
+        glassMode = prefs.getInt("glassMode", 0).coerceIn(0, 1)
         desktopDefault = prefs.getBoolean("desktop", false)
         forceDark = prefs.getBoolean("forceDark", false)
         theme = prefs.getInt("theme", 0)
@@ -74,7 +76,7 @@ object Store {
     }
 
     fun savePrefs() {
-        prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putBoolean("desktop", desktopDefault)
+        prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putInt("glassMode", glassMode).putBoolean("desktop", desktopDefault)
             .putBoolean("forceDark", forceDark).putInt("theme", theme).putString("home", homepage)
             .putLong("lastSync", lastSync).putBoolean("syncOn", syncOn).apply()
     }
