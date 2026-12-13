@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashLogger(applicationContext)
         enableEdgeToEdge()
         Store.init(applicationContext)
         Host.appCtx = applicationContext
@@ -93,3 +94,21 @@ class MainActivity : ComponentActivity() {
     }
     override fun onStop() { Host.save(); super.onStop() }
 }
+
+
+/** Çökme olursa yığın izini dosyaya yazar; uygulama yeniden açılınca ekranda gösterilir. */
+fun installCrashLogger(c: android.content.Context) {
+    val old = Thread.getDefaultUncaughtExceptionHandler()
+    Thread.setDefaultUncaughtExceptionHandler { th, e ->
+        try {
+            val sw = java.io.StringWriter(); e.printStackTrace(java.io.PrintWriter(sw))
+            java.io.File(c.filesDir, "crash.txt").writeText("TuffBrowser ${android.os.Build.MODEL} Android ${android.os.Build.VERSION.SDK_INT}\n${th.name}\n$sw".take(6000))
+        } catch (_: Throwable) {}
+        old?.uncaughtException(th, e)
+    }
+}
+
+fun takeCrash(c: android.content.Context): String? = try {
+    val f = java.io.File(c.filesDir, "crash.txt")
+    if (f.exists()) f.readText().also { f.delete() } else null
+} catch (_: Throwable) { null }

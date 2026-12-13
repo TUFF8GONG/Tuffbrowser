@@ -163,9 +163,14 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
 
     wv.setFindListener { active, count, _ -> tab.findIdx = active; tab.findCount = count }
+    var acc = 0
     wv.setOnScrollChangeListener { _, _, y, _, oy ->
         val dy = y - oy
-        if (y < 8 || dy < -14) Host.barVisible = true else if (dy > 14) Host.barVisible = false
+        if (y < 8) { acc = 0; if (!Host.barVisible) Host.barVisible = true; return@setOnScrollChangeListener }
+        // aynı yöndeki kaydırmayı topla; küçük titreşimlerde çubuğu oynatma
+        acc = if ((acc >= 0) == (dy >= 0)) acc + dy else dy
+        if (acc < -120 && !Host.barVisible) { Host.barVisible = true; acc = 0 }
+        else if (acc > 240 && Host.barVisible) { Host.barVisible = false; acc = 0 }
     }
 
     wv.webViewClient = object : WebViewClient() {

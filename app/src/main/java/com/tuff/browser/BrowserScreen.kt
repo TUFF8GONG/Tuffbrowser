@@ -135,6 +135,8 @@ fun BrowserScreen(onSync: () -> Unit) {
     val pageBg = if (dark) Color(0xFF0B0D2A) else Color.White
     val bd = rememberLayerBackdrop { drawRect(pageBg); drawContent() }
     val tab = Host.current
+    // WebView üstünde canlı bulanıklık titreme yapıyor; sayfa açıkken düz cam, başlangıç sayfasında gerçek cam
+    val webShowing = tab != null && (tab.webView != null || tab.url.isNotBlank())
 
     var editing by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -159,7 +161,7 @@ fun BrowserScreen(onSync: () -> Unit) {
     CompositionLocalProvider(LocalIsDark provides dark) {
         Box(Modifier.fillMaxSize().background(pageBg)) {
             // 1) İçerik (cam yüzeylerin örnekleyeceği katman)
-            Box(Modifier.fillMaxSize().layerBackdrop(bd)) {
+            Box(Modifier.fillMaxSize().then(if (webShowing) Modifier else Modifier.layerBackdrop(bd))) {
                 if (tab != null && (tab.webView != null || tab.url.isNotBlank())) {
                     androidx.compose.runtime.key(tab.id) {
                         AndroidView(
@@ -178,7 +180,7 @@ fun BrowserScreen(onSync: () -> Unit) {
             }
 
             // 2) Cam arayüz
-            CompositionLocalProvider(LocalBackdrop provides bd) {
+            CompositionLocalProvider(LocalBackdrop provides (if (webShowing) null else bd)) {
                 if (find != null && tab != null) {
                     Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()) { FindBar(tab, find!!, { find = it }, { tab.webView?.clearMatches(); find = null }) }
                 }
@@ -227,6 +229,19 @@ fun BrowserScreen(onSync: () -> Unit) {
         }
 
         // Diyaloglar
+        var crash by remember { mutableStateOf(takeCrash(ctx)) }
+        crash?.let { txt ->
+            AlertDialog(
+                onDismissRequest = { crash = null },
+                title = { Text(t("Önceki çökme", "Previous crash")) },
+                text = { Text(txt.take(1500), fontSize = 11.sp) },
+                confirmButton = { TextButton(onClick = {
+                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("crash", txt)); crash = null
+                }) { Text(t("Kopyala", "Copy")) } },
+                dismissButton = { TextButton(onClick = { crash = null }) { Text(t("Kapat", "Close")) } }
+            )
+        }
         Host.permAsk?.let { p ->
             AlertDialog(
                 onDismissRequest = { p.deny(); Host.permAsk = null },
@@ -885,6 +900,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.3", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.5", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }
