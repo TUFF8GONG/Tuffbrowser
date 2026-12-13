@@ -57,6 +57,7 @@ object Host {
     private var nextId = 1
     val current: Tab? get() = tabs.getOrNull(cur)
 
+    @Volatile var lastScroll = 0L
     var barVisible by mutableStateOf(true)
     var customView by mutableStateOf<View?>(null)
     var customCb: WebChromeClient.CustomViewCallback? = null
@@ -166,6 +167,7 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
     var acc = 0
     wv.setOnScrollChangeListener { _, _, y, _, oy ->
         val dy = y - oy
+        Host.lastScroll = System.currentTimeMillis()
         if (y < 8) { acc = 0; if (!Host.barVisible) Host.barVisible = true; return@setOnScrollChangeListener }
         // aynı yöndeki kaydırmayı topla; küçük titreşimlerde çubuğu oynatma
         acc = if ((acc >= 0) == (dy >= 0)) acc + dy else dy

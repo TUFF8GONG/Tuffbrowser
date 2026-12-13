@@ -91,7 +91,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -135,8 +137,23 @@ fun BrowserScreen(onSync: () -> Unit) {
     val pageBg = if (dark) Color(0xFF0B0D2A) else Color.White
     val bd = rememberLayerBackdrop { drawRect(pageBg); drawContent() }
     val tab = Host.current
-    // WebView üstünde canlı bulanıklık titreme yapıyor; sayfa açıkken düz cam, başlangıç sayfasında gerçek cam
     val webShowing = tab != null && (tab.webView != null || tab.url.isNotBlank())
+    // WebView'i iki kez çizmek titreme yapıyor. Bunun yerine sayfanın küçük bir anlık görüntüsü alınıp cam o görüntüyü bulanıklaştırıyor.
+    val snap = remember { mutableStateOf<ImageBitmap?>(null) }
+    val snapBd = rememberLayerBackdrop { drawRect(pageBg); drawContent() }
+    val snapReady by remember { androidx.compose.runtime.derivedStateOf { snap.value != null } }
+    LaunchedEffect(webShowing, tab?.id, Store.lens, pageBg) {
+        if (!webShowing || !Store.lens || android.os.Build.VERSION.SDK_INT < 31) { snap.value = null; return@LaunchedEffect }
+        while (true) {
+            val cur = Host.current
+            val wv = cur?.webView
+            if (wv != null && wv.width > 0 && wv.height > 0 && wv.isAttachedToWindow) {
+                pageSnapshot(wv, pageBg.toArgb())?.let { snap.value = it.asImageBitmap() }
+            }
+            val active = System.currentTimeMillis() - Host.lastScroll < 500 || cur?.loading == true
+            kotlinx.coroutines.delay(if (active) 120L else 700L)
+        }
+    }
 
     var editing by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -160,6 +177,8 @@ fun BrowserScreen(onSync: () -> Unit) {
 
     CompositionLocalProvider(LocalIsDark provides dark) {
         Box(Modifier.fillMaxSize().background(pageBg)) {
+            // 0) Sayfa anlık görüntüsü: WebView'in altında, yalnızca cam için örneklenir
+            if (webShowing) Box(Modifier.fillMaxSize().layerBackdrop(snapBd)) { SnapLayer(snap) }
             // 1) İçerik (cam yüzeylerin örnekleyeceği katman)
             Box(Modifier.fillMaxSize().then(if (webShowing) Modifier else Modifier.layerBackdrop(bd))) {
                 if (tab != null && (tab.webView != null || tab.url.isNotBlank())) {
@@ -180,7 +199,7 @@ fun BrowserScreen(onSync: () -> Unit) {
             }
 
             // 2) Cam arayüz
-            CompositionLocalProvider(LocalBackdrop provides (if (webShowing) null else bd)) {
+            CompositionLocalProvider(LocalBackdrop provides (if (webShowing) (if (snapReady) snapBd else null) else bd)) {
                 if (find != null && tab != null) {
                     Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()) { FindBar(tab, find!!, { find = it }, { tab.webView?.clearMatches(); find = null }) }
                 }
@@ -278,6 +297,22 @@ fun share(ctx: Context, url: String) {
     val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
     ctx.startActivity(Intent.createChooser(i, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
+
+@Composable
+private fun SnapLayer(snap: androidx.compose.runtime.State<ImageBitmap?>) {
+    val b = snap.value
+    if (b != null) Image(b, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+}
+
+/** WebView'in küçültülmüş yazılım anlık görüntüsü (gerçek cam için kaynak). Başarısızsa null: düz cama dönülür. */
+private fun pageSnapshot(wv: android.webkit.WebView, bg: Int): android.graphics.Bitmap? = try {
+    val sc = 0.3f
+    val w = (wv.width * sc).toInt().coerceAtLeast(1); val h = (wv.height * sc).toInt().coerceAtLeast(1)
+    val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(bmp)
+    c.drawColor(bg); c.scale(sc, sc); wv.draw(c)
+    bmp
+} catch (_: Throwable) { null }
 
 // ---------------------------------------------------------------- Alt cam çubuk
 
@@ -900,6 +935,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.5", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.6", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }
