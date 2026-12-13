@@ -169,8 +169,24 @@ fun BrowserScreen(onSync: () -> Unit) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val navDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
     val barUp = Host.barVisible
-    LaunchedEffect(tab?.id, barUp, editing, navDp, Store.liftFixed) {
-        tab?.let { updateBarInset(it, (navDp + if (barUp && !editing) 78f else 48f).toInt()) }
+    LaunchedEffect(tab?.id, barUp, editing, navDp, Store.liftFixed, tab?.hasFixed) {
+        tab?.let {
+            val px = when {
+                barUp && !editing -> navDp + 78f
+                it.hasFixed -> navDp          // küçülen çubuk gizlenir, sayfanın alt öğesi en altta kalır
+                else -> navDp + 48f
+            }
+            updateBarInset(it, px.toInt())
+        }
+    }
+    // Sayfada alta yapışık öğe var mı? (JS her taramada window.__tuffHas yazar)
+    LaunchedEffect(tab?.id, Store.liftFixed) {
+        while (true) {
+            kotlinx.coroutines.delay(700L)
+            val t = Host.current ?: continue
+            if (!Store.liftFixed) { t.hasFixed = false; continue }
+            try { t.webView?.evaluateJavascript("(window.__tuffHas|0)") { r -> t.hasFixed = (r == "1") } } catch (_: Throwable) {}
+        }
     }
 
     BackHandler(enabled = Host.customView != null) { Host.customCb?.onCustomViewHidden(); Host.customView = null; Host.customCb = null }
@@ -369,6 +385,7 @@ private fun BottomBar(tab: Tab, editing: Boolean, setEditing: (Boolean) -> Unit,
         return
     }
 
+    if (compact && tab.hasFixed) return   // alta yapışık sayfa öğesi var: küçük adres hapı da gizlenir
     if (compact) {
         Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.height(34.dp).glass(PillShape).clickable { Host.barVisible = true }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
@@ -954,6 +971,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.8", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.9", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

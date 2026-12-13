@@ -47,6 +47,8 @@ class Tab(val id: Int, startUrl: String) {
     var webView: WebView? = null
     /** Alttaki cam çubuğun sayfa üstündeki yüksekliği (CSS px); sabit alt öğeler bu kadar yukarı taşınır */
     var barInset = 96
+    /** Sayfada görünür, alta yapışık bir öğe (alt menü, çerez penceresi…) var mı */
+    var hasFixed by mutableStateOf(false)
     /** WebView henüz yokken yüklenecek adres */
     var pending: String? = if (startUrl.isBlank()) null else startUrl
     val secure: Boolean get() = url.startsWith("https://")
@@ -332,16 +334,17 @@ fun startDownload(ctx: Context, url: String, ua: String?, cd: String?, mime: Str
 /** Sayfadaki "position:fixed; bottom:…" öğeleri (çerez penceresi, sohbet balonu…) cam çubuğun üstünde kalsın diye yukarı iter. */
 private const val BAR_JS = """(function(b){
  if(window.__tuffBar){window.__tuffBar(b);return;}
- var bar=b,pend=false;
+ var bar=b,pend=false,has=false;
  function one(el){
   var cs=getComputedStyle(el);
   if(cs.position!=='fixed'||cs.bottom==='auto')return;
   var o=el.__tb;
   if(o===undefined){var cur=parseFloat(cs.bottom);if(!(cur<160))return;o=el.__tb=cur;}
+  if(el.offsetHeight>20&&cs.display!=='none'&&cs.visibility!=='hidden')has=true;
   var want=(o+bar)+'px';
   if(el.style.getPropertyValue('bottom')!==want||el.style.getPropertyPriority('bottom')!=='important')el.style.setProperty('bottom',want,'important');
  }
- function scan(){pend=false;var all=document.body?document.body.getElementsByTagName('*'):[];for(var i=0;i<all.length&&i<4000;i++){try{one(all[i])}catch(e){}}}
+ function scan(){pend=false;has=false;var all=document.body?document.body.getElementsByTagName('*'):[];for(var i=0;i<all.length&&i<4000;i++){try{one(all[i])}catch(e){}}window.__tuffHas=has?1:0;}
  function sched(){if(!pend){pend=true;setTimeout(scan,250);}}
  try{new MutationObserver(sched).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});}catch(e){}
  window.__tuffBar=function(n){bar=n;scan();};
