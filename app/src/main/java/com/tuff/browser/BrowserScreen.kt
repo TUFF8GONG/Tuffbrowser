@@ -7,6 +7,20 @@ import android.graphics.Canvas
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -172,7 +186,7 @@ fun BrowserScreen(onSync: () -> Unit) {
     LaunchedEffect(tab?.id, barUp, editing, navDp, Store.liftFixed, tab?.hasFixed) {
         tab?.let {
             val px = when {
-                barUp && !editing -> navDp + 78f
+                barUp && !editing -> navDp + 67f
                 it.hasFixed -> navDp          // küçülen çubuk gizlenir, sayfanın alt öğesi en altta kalır
                 else -> navDp + 48f
             }
@@ -230,9 +244,14 @@ fun BrowserScreen(onSync: () -> Unit) {
 
             // 2) Cam arayüz
             CompositionLocalProvider(LocalBackdrop provides (if (!webShowing || webLive) bd else if (webSnap && snapReady) snapBd else null)) {
-                if (find != null && tab != null) {
-                    Box(Modifier.align(Alignment.TopCenter).statusBarsPadding()) { FindBar(tab, find!!, { find = it }, { tab.webView?.clearMatches(); find = null }) }
-                }
+                var lastFind by remember { mutableStateOf("") }
+                if (find != null) lastFind = find!!
+                AnimatedVisibility(
+                    visible = find != null && tab != null,
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
+                    enter = fadeIn(tween(200)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 2 } + scaleIn(tween(240), 0.94f, TransformOrigin(0.5f, 0f)),
+                    exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 2 }
+                ) { if (tab != null) FindBar(tab, find ?: lastFind, { find = it }, { tab.webView?.clearMatches(); find = null }) }
                 if (menuOpen || Host.linkMenu != null) Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { menuOpen = false })
 
                 Column(
@@ -240,8 +259,12 @@ fun BrowserScreen(onSync: () -> Unit) {
                         .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                 ) {
                     if (Engine.outdated && tab?.url.isNullOrBlank()) EngineBanner()
-                    if (menuOpen && tab != null) {
-                        MenuCard(tab, onClose = { menuOpen = false }, onPanel = { panel = it }, onFind = { find = ""; menuOpen = false })
+                    AnimatedVisibility(
+                        visible = menuOpen && tab != null,
+                        enter = fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), 0.82f, TransformOrigin(0f, 1f)) + slideInVertically(tween(220)) { it / 8 },
+                        exit = fadeOut(tween(120)) + scaleOut(tween(160), 0.9f, TransformOrigin(0f, 1f))
+                    ) {
+                        if (tab != null) MenuCard(tab, onClose = { menuOpen = false }, onPanel = { panel = it }, onFind = { find = ""; menuOpen = false })
                     }
                     if (tab != null) BottomBar(tab, editing, { editing = it }, { menuOpen = !menuOpen }, onTabs = {
                         Host.current?.let { captureThumb(it) }; panel = "tabs"
@@ -251,13 +274,20 @@ fun BrowserScreen(onSync: () -> Unit) {
 
             // 3) Tam ekran paneller (kendi arka planları var; cam yüzeyleri örneklemesin)
             run {
-                if (panel != null) {
-                    Panel(when (panel) {
+                var lastPanel by remember { mutableStateOf("tabs") }
+                if (panel != null) lastPanel = panel!!
+                val shown = panel ?: lastPanel
+                AnimatedVisibility(
+                    visible = panel != null,
+                    enter = fadeIn(tween(200)) + scaleIn(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), 0.92f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(170), 0.95f)
+                ) {
+                    Panel(when (shown) {
                         "bookmarks" -> t("Yer imleri", "Bookmarks"); "history" -> t("Geçmiş", "History")
                         "downloads" -> t("İndirilenler", "Downloads"); "settings" -> t("Ayarlar", "Settings")
                         else -> t("Sekmeler", "Tabs")
-                    }, onClose = { panel = null }, wide = panel == "tabs", header = panel != "downloads") {
-                        when (panel) {
+                    }, onClose = { panel = null }, wide = shown == "tabs", header = shown != "downloads") {
+                        when (shown) {
                             "bookmarks" -> BookmarksPanel(onOpen = { Host.open(it); panel = null }, onSync = onSync)
                             "history" -> HistoryPanel(onOpen = { Host.open(it); panel = null })
                             "downloads" -> DownloadsPanel(onClose = { panel = null })
@@ -348,8 +378,26 @@ private fun pageSnapshot(wv: android.webkit.WebView, bg: Int): android.graphics.
 
 @Composable
 private fun BottomBar(tab: Tab, editing: Boolean, setEditing: (Boolean) -> Unit, onMenu: () -> Unit, onTabs: () -> Unit) {
+    val compactNow = !Host.barVisible && !editing && tab.url.isNotBlank()
+    // 0 adres düzenleme · 1 küçük hap · 2 tam çubuk · 3 gizli (alta yapışık sayfa öğesi var)
+    val mode = when { editing -> 0; compactNow && tab.hasFixed -> 3; compactNow -> 1; else -> 2 }
+    AnimatedContent(
+        targetState = mode,
+        transitionSpec = {
+            (fadeIn(tween(220, delayMillis = 50)) + scaleIn(spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow), 0.86f, TransformOrigin(0.5f, 1f)))
+                .togetherWith(fadeOut(tween(110)) + scaleOut(tween(150), 0.9f, TransformOrigin(0.5f, 1f)))
+                .using(SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow) })
+        },
+        label = "bar"
+    ) { m -> BottomBarImpl(tab, m, setEditing, onMenu, onTabs) }
+}
+
+@Composable
+private fun BottomBarImpl(tab: Tab, mode: Int, setEditing: (Boolean) -> Unit, onMenu: () -> Unit, onTabs: () -> Unit) {
     val fg = glassContent()
-    val compact = !Host.barVisible && !editing && tab.url.isNotBlank()
+    val editing = mode == 0
+    val compact = mode == 1
+    if (mode == 3) return
     var tv by remember { mutableStateOf(TextFieldValue("")) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(editing) {
@@ -385,7 +433,6 @@ private fun BottomBar(tab: Tab, editing: Boolean, setEditing: (Boolean) -> Unit,
         return
     }
 
-    if (compact && tab.hasFixed) return   // alta yapışık sayfa öğesi var: küçük adres hapı da gizlenir
     if (compact) {
         Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
             Box(Modifier.height(34.dp).glass(PillShape).clickable { Host.barVisible = true }.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
@@ -971,6 +1018,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.9", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.10", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }
