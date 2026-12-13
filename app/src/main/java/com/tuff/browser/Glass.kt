@@ -6,7 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -70,9 +72,9 @@ fun Modifier.glass(shape: CornerBasedShape = CircleShape): Modifier {
 fun glassContent(): Color = if (LocalIsDark.current) Color.White else Color(0xFF111114)
 
 @Composable
-fun GlassButton(icon: ImageVector, desc: String, size: Dp = 48.dp, enabled: Boolean = true, onClick: () -> Unit) {
+fun GlassButton(icon: ImageVector, desc: String, size: Dp = 48.dp, enabled: Boolean = true, aspect: Float = 1.4f, onClick: () -> Unit) {
     Box(
-        Modifier.size(size).glass(CircleShape)
+        Modifier.width(size * aspect).height(size).glass(PillShape)
             .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

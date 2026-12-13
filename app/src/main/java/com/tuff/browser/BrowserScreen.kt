@@ -21,6 +21,21 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -252,6 +267,8 @@ fun BrowserScreen(onSync: () -> Unit) {
                     enter = fadeIn(tween(200)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 2 } + scaleIn(tween(240), 0.94f, TransformOrigin(0.5f, 0f)),
                     exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 2 }
                 ) { if (tab != null) FindBar(tab, find ?: lastFind, { find = it }, { tab.webView?.clearMatches(); find = null }) }
+                // Android gezinme çubuğunun arkası: tam genişlikte cam şerit (Chrome'daki siyah alanın yerine)
+                if (navDp > 0f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navDp.dp).glass(androidx.compose.foundation.shape.RoundedCornerShape(0.dp)))
                 if (menuOpen || Host.linkMenu != null) Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { menuOpen = false })
 
                 Column(
@@ -443,7 +460,7 @@ private fun BottomBarImpl(tab: Tab, mode: Int, setEditing: (Boolean) -> Unit, on
     }
 
     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        GlassButton(Icons.Filled.ArrowBackIosNew, t("Geri", "Back"), enabled = tab.canBack) { tab.webView?.goBack() }
+        GlassButton(Icons.Filled.ArrowBackIosNew, t("Geri", "Back"), enabled = tab.canBack, aspect = 1.15f) { tab.webView?.goBack() }
         Box(Modifier.weight(1f).height(48.dp).glass(PillShape)) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).clickable(onClick = onMenu), contentAlignment = Alignment.Center) {
@@ -464,11 +481,12 @@ private fun BottomBarImpl(tab: Tab, mode: Int, setEditing: (Boolean) -> Unit, on
             }
             if (tab.loading) Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 24.dp).fillMaxWidth(tab.progress / 100f).height(2.dp).clip(CircleShape).background(Accent))
         }
-        Box(Modifier.size(48.dp).glass(CircleShape).clickable(onClick = onTabs), contentAlignment = Alignment.Center) {
+        Box(Modifier.width(55.dp).height(48.dp).glass(PillShape).clickable(onClick = onTabs), contentAlignment = Alignment.Center) {
             Box(Modifier.size(22.dp).clip(RoundedCornerShape(6.dp)).background(Color.Transparent), contentAlignment = Alignment.Center) {
                 Text(Host.tabs.size.toString(), color = fg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
+        GlassButton(Icons.Filled.Add, t("Yeni sekme", "New tab"), aspect = 1.15f) { Host.newTab("") }
     }
 }
 
@@ -504,8 +522,10 @@ private fun SuggestRow(icon: ImageVector, title: String, sub: String?, fg: Color
 private fun EngineBanner() {
     val ctx = LocalContext.current
     val fg = glassContent()
-    Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth().glass(CardShape).clickable { Engine.openStore(ctx) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(t("Tarayıcı motoru (WebView) güncel değil. Güncellemek için dokun.", "The browser engine (WebView) is out of date. Tap to update."), color = fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
+    val ver = Engine.info?.let { " (WebView ${it.major}, Chrome ${Engine.latestMajor})" } ?: ""
+    Row(Modifier.padding(horizontal = 14.dp).fillMaxWidth().glass(CardShape).clickable { Engine.openStore(ctx) }.padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(t("Tarayıcı motoru (WebView) geride$ver. Play Store'da güncelleme varsa dokun.", "The browser engine (WebView) is behind$ver. Tap to check Play Store for an update."), color = fg, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        GlassButton(Icons.Filled.Close, t("Gizle", "Dismiss"), 36.dp) { Engine.dismiss(ctx) }
     }
 }
 
@@ -591,7 +611,7 @@ private fun BoxScope.StartPageContent(onSearch: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 row.forEach { b ->
                     Column(Modifier.width(72.dp).clickable { Host.open(b.url) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.size(56.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+                        Box(Modifier.width(68.dp).height(46.dp).glass(PillShape), contentAlignment = Alignment.Center) {
                             Text((b.title.firstOrNull() ?: '•').uppercaseChar().toString(), color = fg, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                         }
                         Spacer(Modifier.height(6.dp))
@@ -854,7 +874,7 @@ private fun DlItem(d: Dl, dm: android.app.DownloadManager, menuOpen: Boolean, to
         }
         Row(Modifier.fillMaxWidth().clickable(enabled = ok) { open() }.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!(kind == "image" && ok)) {
-                Box(Modifier.size(46.dp).glass(CircleShape), contentAlignment = Alignment.Center) {
+                Box(Modifier.width(62.dp).height(46.dp).glass(PillShape), contentAlignment = Alignment.Center) {
                     Icon(when (kind) { "audio" -> Icons.Filled.MusicNote; "video" -> Icons.Filled.Movie; "image" -> Icons.Filled.Image; "doc" -> Icons.Filled.Description; else -> Icons.Filled.InsertDriveFile },
                         null, tint = fg, modifier = Modifier.size(22.dp))
                 }
@@ -899,20 +919,7 @@ private fun TabsPanel(onClose: () -> Unit) {
         LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(Host.tabs.toList(), key = { it.id }) { tb ->
-                val selected = Host.current === tb
-                Column(Modifier.glass(CardShape).clickable { Host.select(tb); onClose() }.padding(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(tb.title.ifBlank { hostOf(tb.url).ifBlank { t("Yeni sekme", "New tab") } }, color = fg, fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Icon(Icons.Filled.Close, t("Kapat", "Close"), tint = fg, modifier = Modifier.size(20.dp).clickable { Host.closeTab(tb) })
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth().aspectRatio(0.78f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
-                        val b = tb.thumb
-                        if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-                        else Text(hostOf(tb.url).ifBlank { "TuffBrowser" }, color = fg.copy(alpha = 0.7f), fontSize = 14.sp)
-                    }
-                }
+                TabCard(tb, Host.current === tb, onOpen = { Host.select(tb); onClose() }, modifier = Modifier.animateItem())
             }
         }
         Row(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -924,6 +931,104 @@ private fun TabsPanel(onClose: () -> Unit) {
             }
             Box(Modifier.height(48.dp).glass(PillShape).clickable(onClick = onClose).padding(horizontal = 26.dp), contentAlignment = Alignment.Center) {
                 Text(t("Bitti", "Done"), color = fg, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+
+/** Sekme kartı: sağa/sola kaydırınca (ya da X'e basınca) toza dönüşerek kapanır. */
+@Composable
+private fun TabCard(tb: Tab, selected: Boolean, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val fg = Color.White
+    val scope = rememberCoroutineScope()
+    val layer = rememberGraphicsLayer()
+    val offX = remember { Animatable(0f) }
+    val prog = remember { Animatable(0f) }
+    var snap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var dissolving by remember { mutableStateOf(false) }
+    var dir by remember { mutableStateOf(1f) }
+    var widthPx by remember { mutableStateOf(1f) }
+    val cellDp = 9.dp
+    val rnd = remember { FloatArray(6144) { kotlin.random.Random.nextFloat() } }
+
+    fun dissolve(d: Float) {
+        if (dissolving) return
+        dissolving = true; dir = d
+        scope.launch {
+            snap = try { layer.toImageBitmap() } catch (_: Throwable) { null }
+            prog.animateTo(1f, tween(if (snap != null) 900 else 200, easing = LinearEasing))
+            Host.closeTab(tb)
+        }
+    }
+
+    Box(
+        modifier
+            .onSizeChanged { widthPx = it.width.toFloat() }
+            .graphicsLayer { translationX = offX.value; rotationZ = offX.value / 45f }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (!dissolving) {
+                            if (kotlin.math.abs(offX.value) > widthPx * 0.3f) dissolve(if (offX.value > 0f) 1f else -1f)
+                            else scope.launch { offX.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium)) }
+                        }
+                    },
+                    onDragCancel = { if (!dissolving) scope.launch { offX.animateTo(0f, spring()) } },
+                    onHorizontalDrag = { change, amount -> if (!dissolving) { change.consume(); scope.launch { offX.snapTo(offX.value + amount) } } }
+                )
+            }
+    ) {
+        val chromeAlpha = if (dissolving) 1f - (prog.value * 4f).coerceIn(0f, 1f) else 1f - (kotlin.math.abs(offX.value) / (widthPx * 1.6f)).coerceIn(0f, 0.5f)
+        Column(Modifier.graphicsLayer { alpha = chromeAlpha }.glass(CardShape).clickable { if (!dissolving) onOpen() }.padding(8.dp)) {
+            Box(Modifier.drawWithContent {
+                layer.record { this@drawWithContent.drawContent() }
+                if (!(dissolving && snap != null)) drawLayer(layer)
+            }) {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(tb.title.ifBlank { hostOf(tb.url).ifBlank { t("Yeni sekme", "New tab") } }, color = fg, fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Icon(Icons.Filled.Close, t("Kapat", "Close"), tint = fg, modifier = Modifier.size(20.dp).clickable { dissolve(1f) })
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Box(Modifier.fillMaxWidth().aspectRatio(0.78f).clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                        val b = tb.thumb
+                        if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+                        else Text(hostOf(tb.url).ifBlank { "TuffBrowser" }, color = fg.copy(alpha = 0.7f), fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+        // Toz parçacıkları: içerik küçük karelere bölünür, kaydırma yönüne doğru savrulup solar
+        val img = snap
+        if (dissolving && img != null) Canvas(Modifier.matchParentSize()) {
+            val p = prog.value
+            val pad = 8.dp.toPx()
+            val cell = cellDp.toPx()
+            val cols = kotlin.math.ceil(img.width / cell).toInt()
+            val rows = kotlin.math.ceil(img.height / cell).toInt()
+            val dens = density
+            var i = 0
+            for (r in 0 until rows) for (c in 0 until cols) {
+                val sx = (c * cell).toInt(); val sy = (r * cell).toInt()
+                val sw = kotlin.math.min(cell.toInt(), img.width - sx); val sh = kotlin.math.min(cell.toInt(), img.height - sy)
+                val k = (i * 3) % (rnd.size - 3); i++
+                if (sw <= 0 || sh <= 0) continue
+                val r1 = rnd[k]; val r2 = rnd[k + 1]; val r3 = rnd[k + 2]
+                val sweep = if (dir > 0f) c.toFloat() / cols else 1f - c.toFloat() / cols
+                val delay = sweep * 0.45f + r1 * 0.15f
+                val lp = ((p - delay) / 0.4f).coerceIn(0f, 1f)
+                val ease = lp * lp
+                val dx = dir * (20f + r2 * 130f) * dens * ease
+                val dy = -(10f + r3 * 90f) * dens * ease + kotlin.math.sin(r1 * 6.28f + lp * 5f) * 6f * dens * lp
+                val sc = 1f - 0.55f * lp
+                drawImage(
+                    img, IntOffset(sx, sy), IntSize(sw, sh),
+                    IntOffset((pad + sx + dx).toInt(), (pad + sy + dy).toInt()),
+                    IntSize((sw * sc).toInt().coerceAtLeast(1), (sh * sc).toInt().coerceAtLeast(1)),
+                    alpha = 1f - lp
+                )
             }
         }
     }
@@ -1018,6 +1123,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.10", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.13", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

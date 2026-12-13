@@ -18,7 +18,15 @@ object Engine {
     class Info(val pkg: String, val version: String, val major: Int)
     var info: Info? = null
     var latestMajor by androidx.compose.runtime.mutableStateOf(0)
-    val outdated: Boolean get() { val i = info ?: return false; return latestMajor > 0 && i.major > 0 && i.major < latestMajor - 1 }
+    /** Kullanıcının "gizle" dediği en son sürüm; yeni bir Chrome sürümü çıkana kadar uyarı gelmez */
+    var dismissedMajor by androidx.compose.runtime.mutableStateOf(0)
+    /** Chrome kararlı sürümü kademeli dağıtılır; Play Store'a 2-3 sürüm geç ulaşabilir. Bu yüzden 3+ sürüm gerideyse uyarırız. */
+    val outdated: Boolean get() { val i = info ?: return false; return latestMajor > 0 && i.major > 0 && i.major < latestMajor - 2 && dismissedMajor != latestMajor }
+
+    fun dismiss(ctx: Context) {
+        dismissedMajor = latestMajor
+        ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE).edit().putInt("engDismiss", latestMajor).apply()
+    }
 
     fun load(ctx: Context) {
         try {
@@ -31,6 +39,7 @@ object Engine {
         val prefs = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         val last = prefs.getLong("engCheck", 0L)
         latestMajor = prefs.getInt("engLatest", 0)
+        dismissedMajor = prefs.getInt("engDismiss", 0)
         if (System.currentTimeMillis() - last < 12L * 3600 * 1000) return
         Thread {
             try {

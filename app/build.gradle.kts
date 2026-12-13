@@ -13,7 +13,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
-        versionName = "0.1.10"   // her teslimde elle artırılır
+        versionName = "0.1.13"   // her teslimde elle artırılır
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
