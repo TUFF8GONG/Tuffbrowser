@@ -26,6 +26,10 @@ class MainActivity : ComponentActivity() {
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { m ->
         permCb?.invoke(m.isNotEmpty() && m.values.all { it }); permCb = null
     }
+    private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val txt = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!txt.isNullOrBlank()) Host.open(txt)
+    }
     private val syncLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         Sync.onConsentResult(this, r.data)
     }
@@ -39,6 +43,12 @@ class MainActivity : ComponentActivity() {
         Engine.load(applicationContext)
         if (Host.tabs.isEmpty()) Host.restore()
 
+        Host.voiceSearch = {
+            try {
+                voiceLauncher.launch(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
+            } catch (_: Throwable) { android.widget.Toast.makeText(this, t("Sesli arama bu cihazda kullanılamıyor", "Voice search is not available on this device"), android.widget.Toast.LENGTH_SHORT).show() }
+        }
         Host.fileChooser = { cb, params ->
             fileCb?.onReceiveValue(null)
             fileCb = cb
@@ -93,6 +103,10 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
     override fun onStop() { Host.save(); super.onStop() }
+    override fun onDestroy() {
+        if (isFinishing && Store.clearOnExit) Privacy.wipe(true)
+        super.onDestroy()
+    }
 }
 
 

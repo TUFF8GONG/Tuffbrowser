@@ -38,6 +38,15 @@ object Store {
 
     var searchEngine by mutableStateOf(0)
     var lens by mutableStateOf(true)
+    var blockThirdCookies by mutableStateOf(true)   // üçüncü taraf çerezlerini engelle
+    var trackerBlock by mutableStateOf(true)         // bilinen reklam/izleyici alan adlarını engelle
+    var stripParams by mutableStateOf(true)          // utm_*, fbclid, gclid vb. temizle
+    var gpc by mutableStateOf(true)                  // Global Privacy Control + Do Not Track
+    var httpsOnly by mutableStateOf(false)           // http bağlantıları https'e yükselt
+    var trimReferrer by mutableStateOf(true)         // Referer'i alan adına kısalt
+    var fingerprint by mutableStateOf(true)          // parmak izi azaltma
+    var webrtcRelay by mutableStateOf(false)         // WebRTC yerel IP sızıntısını engelle
+    var clearOnExit by mutableStateOf(false)         // çıkışta çerez/geçmişi sil
     var liftFixed by mutableStateOf(true)     // sabit alt öğeleri çubuğun üstüne taşı
     var glassMode by mutableStateOf(0)        // 0 canlı, 1 anlık görüntü
     var desktopDefault by mutableStateOf(false)
@@ -52,6 +61,15 @@ object Store {
         prefs = ctx.getSharedPreferences("prefs", Context.MODE_PRIVATE)
         searchEngine = prefs.getInt("engine", 0).coerceIn(0, SEARCH_ENGINES.size - 1)
         lens = prefs.getBoolean("lens", true)
+        blockThirdCookies = prefs.getBoolean("p3c", true)
+        trackerBlock = prefs.getBoolean("ptrk", true)
+        stripParams = prefs.getBoolean("pstrip", true)
+        gpc = prefs.getBoolean("pgpc", true)
+        httpsOnly = prefs.getBoolean("phttps", false)
+        trimReferrer = prefs.getBoolean("pref", true)
+        fingerprint = prefs.getBoolean("pfp", true)
+        webrtcRelay = prefs.getBoolean("prtc", false)
+        clearOnExit = prefs.getBoolean("pclear", false)
         glassMode = prefs.getInt("glassMode", 0).coerceIn(0, 1)
         liftFixed = prefs.getBoolean("liftFixed", true)
         desktopDefault = prefs.getBoolean("desktop", false)
@@ -79,6 +97,8 @@ object Store {
 
     fun savePrefs() {
         prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putInt("glassMode", glassMode).putBoolean("liftFixed", liftFixed).putBoolean("desktop", desktopDefault)
+            .putBoolean("p3c", blockThirdCookies).putBoolean("ptrk", trackerBlock).putBoolean("pstrip", stripParams).putBoolean("pgpc", gpc)
+            .putBoolean("phttps", httpsOnly).putBoolean("pref", trimReferrer).putBoolean("pfp", fingerprint).putBoolean("prtc", webrtcRelay).putBoolean("pclear", clearOnExit)
             .putBoolean("forceDark", forceDark).putInt("theme", theme).putString("home", homepage)
             .putLong("lastSync", lastSync).putBoolean("syncOn", syncOn).apply()
     }

@@ -20,6 +20,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -29,11 +30,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.webkit.ProfileStore
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 
 /** Bir sekme: adres/başlık durumu ve (varsa) kendi WebView'i. */
-class Tab(val id: Int, startUrl: String) {
+class Tab(val id: Int, startUrl: String, val incognito: Boolean = false) {
     var url by mutableStateOf(startUrl)
     var title by mutableStateOf("")
     var progress by mutableIntStateOf(0)
@@ -49,6 +52,8 @@ class Tab(val id: Int, startUrl: String) {
     var barInset = 96
     /** Sayfada görünür, alta yapışık bir öğe (alt menü, çerez penceresi…) var mı */
     var hasFixed by mutableStateOf(false)
+    var blocked by mutableStateOf(0)
+    var upgradedFrom by mutableStateOf<String?>(null)
     /** WebView henüz yokken yüklenecek adres */
     var pending: String? = if (startUrl.isBlank()) null else startUrl
     val secure: Boolean get() = url.startsWith("https://")
@@ -77,8 +82,13 @@ object Host {
     var requestPermissions: ((Array<String>, (Boolean) -> Unit) -> Unit)? = null
     lateinit var appCtx: Context
 
-    fun newTab(url: String = "", select: Boolean = true): Tab {
-        val t = Tab(nextId++, url)
+    /** Cihaz, gizli sekmeler için ayrı bir çerez/önbellek profilini destekliyor mu (WebView multi-profile) */
+    val incognitoIsolated: Boolean get() = try { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) } catch (_: Throwable) { false }
+    const val INCOG_PROFILE = "incognito"
+    var voiceSearch: (() -> Unit)? = null
+
+    fun newTab(url: String = "", select: Boolean = true, incognito: Boolean = false): Tab {
+        val t = Tab(nextId++, url, incognito)
         tabs.add(t)
         if (select) cur = tabs.size - 1
         return t
@@ -89,6 +99,8 @@ object Host {
         t.webView?.let { (it.parent as? ViewGroup)?.removeView(it); it.destroy() }
         t.webView = null
         tabs.removeAt(i)
+        // Son gizli sekme kapanınca gizli profilin tüm çerez ve önbelleği silinir
+        if (t.incognito && tabs.none { it.incognito }) wipeIncognito()
         if (tabs.isEmpty()) { newTab(""); return }
         cur = when {
             i < cur -> cur - 1
@@ -97,19 +109,28 @@ object Host {
         }
     }
     fun select(t: Tab) { val i = tabs.indexOf(t); if (i >= 0) { cur = i; barVisible = true } }
-    fun save() = Store.saveTabs(tabs.map { it.webView?.url ?: it.pending ?: it.url }, cur)
+    fun wipeIncognito() {
+        try { if (incognitoIsolated) ProfileStore.getInstance().deleteProfile(INCOG_PROFILE) } catch (_: Throwable) {}
+    }
+    fun save() {
+        val normal = tabs.filter { !it.incognito }
+        val sel = normal.indexOf(current).let { if (it < 0) 0 else it }
+        Store.saveTabs(normal.map { it.webView?.url ?: it.pending ?: it.url }, sel)
+    }
     fun restore() {
+        if (Store.clearOnExit) Privacy.wipe(true)
+        wipeIncognito()   // önceki oturumdan kalmış gizli veri olmasın
         val (urls, sel) = Store.loadTabs()
         if (urls.isEmpty()) newTab("") else { urls.forEach { newTab(it, false) }; cur = sel.coerceIn(0, tabs.size - 1) }
     }
     fun open(url: String, inNewTab: Boolean = false) {
         val u = toUrl(url)
         if (u.isEmpty()) return
-        val t = if (inNewTab || current == null) newTab(u) else current!!
+        val t = if (inNewTab || current == null) newTab(u, incognito = current?.incognito == true) else current!!
         t.url = u
         barVisible = true
         val wv = t.webView
-        if (wv != null) wv.loadUrl(u) else t.pending = u
+        if (wv != null) wv.loadUrl(Privacy.prepare(t, u), Privacy.headers()) else t.pending = u
     }
 }
 
@@ -137,6 +158,11 @@ private val safeSchemes = setOf("http", "https", "about", "data", "blob", "javas
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
 fun createWebView(ctx: Context, tab: Tab): WebView {
     val wv = WebView(ctx)
+    if (tab.incognito) {
+        // Gizli sekme: ayrı profil (çerez/önbellek/depolama normal sekmelerden ayrı), önbellek kapalı
+        try { if (Host.incognitoIsolated) WebViewCompat.setProfile(wv, Host.INCOG_PROFILE) } catch (_: Throwable) {}
+        wv.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+    }
     wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
     wv.isFocusable = true
     wv.isFocusableInTouchMode = true
@@ -165,7 +191,13 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
             WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, Store.forceDark)
     } catch (_: Throwable) {}
     CookieManager.getInstance().setAcceptCookie(true)
-    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !Store.blockThirdCookies)
+
+    val pjs = Privacy.script()
+    try {
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(wv, pjs, setOf("*"))
+    } catch (_: Throwable) {}
+    val hasDocStart = try { WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) } catch (_: Throwable) { false }
 
     wv.setFindListener { active, count, _ -> tab.findIdx = active; tab.findCount = count }
     var acc = 0
@@ -182,7 +214,8 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
     wv.webViewClient = object : WebViewClient() {
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             if (view == null || url == null) return
-            tab.url = url; tab.loading = true; tab.progress = 5
+            tab.url = url; tab.loading = true; tab.progress = 5; tab.blocked = 0
+            if (!hasDocStart) view.evaluateJavascript(pjs, null)
             tab.canBack = view.canGoBack(); tab.canForward = view.canGoForward()
         }
         override fun onPageFinished(view: WebView?, url: String?) {
@@ -190,7 +223,7 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
             tab.url = url; tab.loading = false; tab.progress = 100
             tab.title = view.title ?: ""
             tab.canBack = view.canGoBack(); tab.canForward = view.canGoForward()
-            Store.addHistory(tab.title, url)
+            if (!tab.incognito) Store.addHistory(tab.title, url)
             injectBarInset(view, tab)
         }
         override fun onPageCommitVisible(view: WebView?, url: String?) { if (view != null) injectBarInset(view, tab) }
@@ -203,6 +236,17 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
             if (view == null || request == null) return false
             val u = request.url
             val scheme = u.scheme?.lowercase() ?: return false
+            if (scheme == "http" || scheme == "https") {
+                if (request.isForMainFrame && request.method == "GET" && !request.isRedirect) {
+                    var target = u.toString()
+                    if (Store.stripParams) target = Privacy.clean(target)
+                    var up = false
+                    if (Store.httpsOnly && Privacy.upgradable(Uri.parse(target))) { tab.upgradedFrom = target; target = "https" + target.removePrefix("http"); up = true }
+                    else tab.upgradedFrom = null
+                    if (up || target != u.toString() || Store.gpc) { view.loadUrl(target, Privacy.headers()); return true }
+                }
+                return false
+            }
             if (scheme in safeSchemes) return false
             if (!request.isForMainFrame && !request.hasGesture()) return true
             try {
@@ -220,15 +264,26 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
             } catch (_: Throwable) {}
             return true
         }
+        override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+            if (!Store.trackerBlock || request == null) return null
+            if (request.isForMainFrame) return null
+            if (Privacy.isTracker(request.url.host)) {
+                tab.blocked++; Privacy.blockedTotal++
+                return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+            }
+            return null
+        }
         override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
             if (view == null || request == null || !request.isForMainFrame) return
             val msg = error?.description?.toString() ?: ""
+            val httpUrl = tab.upgradedFrom
+            val plain = if (httpUrl != null && request.url.toString().startsWith("https")) """<button style="background:#444" onclick="location.href='${httpUrl.replace("'", "%27")}'">${t("Güvenli olmayan HTTP ile aç", "Open with insecure HTTP")}</button>""" else ""
             val html = """<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>
                 body{font-family:sans-serif;background:#0B0D2A;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;padding:24px}
                 button{margin-top:18px;padding:12px 26px;border:0;border-radius:24px;background:#7C5CFF;color:#fff;font-size:16px}
                 small{opacity:.6;margin-top:8px;word-break:break-all}</style></head><body>
                 <h2>${t("Sayfa açılamadı", "Can't open this page")}</h2><div>$msg</div><small>${request.url}</small>
-                <button onclick="location.href='${request.url.toString().replace("'", "%27")}'">${t("Tekrar dene", "Try again")}</button></body></html>"""
+                <button onclick="location.href='${request.url.toString().replace("'", "%27")}'">${t("Tekrar dene", "Try again")}</button> $plain</body></html>"""
             view.loadDataWithBaseURL(request.url.toString(), html, "text/html", "utf-8", request.url.toString())
         }
     }
@@ -238,7 +293,7 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
         override fun onReceivedTitle(view: WebView?, title: String?) { tab.title = title ?: "" }
         override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
             if (resultMsg == null) return false
-            val nt = Host.newTab("", true)
+            val nt = Host.newTab("", true, Host.tabs.firstOrNull { it.webView === view }?.incognito == true)
             val nw = createWebView(ctx, nt)
             nt.webView = nw
             val tr = resultMsg.obj as WebView.WebViewTransport

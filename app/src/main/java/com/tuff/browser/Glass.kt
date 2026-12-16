@@ -74,8 +74,7 @@ fun glassContent(): Color = if (LocalIsDark.current) Color.White else Color(0xFF
 @Composable
 fun GlassButton(icon: ImageVector, desc: String, size: Dp = 48.dp, enabled: Boolean = true, aspect: Float = 1.4f, onClick: () -> Unit) {
     Box(
-        Modifier.width(size * aspect).height(size).glass(PillShape)
-            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        Modifier.width(size * aspect).height(size).bubble(enabled = enabled, onClick = onClick).glass(PillShape),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, desc, tint = glassContent().copy(alpha = if (enabled) 1f else 0.35f), modifier = Modifier.size(size * 0.46f))
