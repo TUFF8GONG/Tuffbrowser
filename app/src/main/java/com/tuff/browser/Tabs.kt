@@ -53,6 +53,7 @@ class Tab(val id: Int, startUrl: String, val incognito: Boolean = false) {
     /** Sayfada görünür, alta yapışık bir öğe (alt menü, çerez penceresi…) var mı */
     var hasFixed by mutableStateOf(false)
     var blocked by mutableStateOf(0)
+    @Volatile var touchLink: String = ""
     var upgradedFrom by mutableStateOf<String?>(null)
     /** WebView henüz yokken yüklenecek adres */
     var pending: String? = if (startUrl.isBlank()) null else startUrl
@@ -123,12 +124,12 @@ object Host {
         val (urls, sel) = Store.loadTabs()
         if (urls.isEmpty()) newTab("") else { urls.forEach { newTab(it, false) }; cur = sel.coerceIn(0, tabs.size - 1) }
     }
-    fun open(url: String, inNewTab: Boolean = false) {
+    fun open(url: String, inNewTab: Boolean = false, select: Boolean = true) {
         val u = toUrl(url)
         if (u.isEmpty()) return
-        val t = if (inNewTab || current == null) newTab(u, incognito = current?.incognito == true) else current!!
+        val t = if (inNewTab || current == null) newTab(u, select, incognito = current?.incognito == true) else current!!
         t.url = u
-        barVisible = true
+        if (select) barVisible = true
         val wv = t.webView
         if (wv != null) wv.loadUrl(Privacy.prepare(t, u), Privacy.headers()) else t.pending = u
     }
@@ -153,6 +154,7 @@ fun applyDesktop(tab: Tab) {
     wv.reload()
 }
 
+private const val LINK_JS = "(function(){try{document.addEventListener('touchstart',function(e){var h='';try{var n=e.target;while(n&&n!==document){if(n.tagName==='A'&&n.href){h=n.href;break}n=n.parentNode||n.host}}catch(x){}try{__tuff.l(h)}catch(x){}},{capture:true,passive:true})}catch(e){}})();"
 private val safeSchemes = setOf("http", "https", "about", "data", "blob", "javascript", "file")
 
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
@@ -193,7 +195,8 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(wv, !Store.blockThirdCookies)
 
-    val pjs = Privacy.script()
+    wv.addJavascriptInterface(object { @android.webkit.JavascriptInterface fun l(h: String?) { tab.touchLink = h ?: "" } }, "__tuff")
+    val pjs = Privacy.script() + LINK_JS
     try {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) WebViewCompat.addDocumentStartJavaScript(wv, pjs, setOf("*"))
     } catch (_: Throwable) {}
@@ -352,10 +355,12 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
     }
     wv.setOnLongClickListener {
         val r = wv.hitTestResult
-        val link = when (r.type) {
+        val hit = when (r.type) {
             WebView.HitTestResult.SRC_ANCHOR_TYPE, WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> r.extra
             else -> null
         }
+        // Metin, kart ve her tür öğenin içindeki bağlantıyı da yakala: dokunulan öğeden yukarı en yakın <a href>
+        val link = tab.touchLink.takeIf { it.startsWith("http") } ?: hit
         if (link != null) { Host.linkMenu = link; true } else false
     }
     return wv

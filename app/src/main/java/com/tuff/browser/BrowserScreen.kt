@@ -367,7 +367,7 @@ fun BrowserScreen(onSync: () -> Unit) {
                 title = { Text(link, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) },
                 text = {
                     Column {
-                        TextButton({ Host.open(link, true); Host.linkMenu = null }) { Text(t("Yeni sekmede aç", "Open in new tab")) }
+                        TextButton({ Host.open(link, true, select = false); Host.linkMenu = null; Toast.makeText(ctx, t("Arka planda açıldı", "Opened in background"), Toast.LENGTH_SHORT).show() }) { Text(t("Yeni sekmede aç (arka planda)", "Open in new tab (background)")) }
                         TextButton({ copyText(ctx, link); Host.linkMenu = null }) { Text(t("Bağlantıyı kopyala", "Copy link")) }
                         TextButton({ share(ctx, link); Host.linkMenu = null }) { Text(t("Paylaş", "Share")) }
                     }
@@ -482,7 +482,27 @@ private fun BottomBarImpl(tab: Tab, mode: Int, setEditing: (Boolean) -> Unit, on
 
     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
         GlassButton(Icons.Filled.ArrowBackIosNew, t("Geri", "Back"), enabled = tab.canBack, aspect = 1.15f) { tab.webView?.goBack() }
-        Box(Modifier.weight(1f).height(48.dp).glass(PillShape)) {
+        var dragX by remember { mutableStateOf(0f) }
+        var dragging by remember { mutableStateOf(false) }
+        val shift by androidx.compose.animation.core.animateFloatAsState(if (dragging) dragX else 0f,
+            if (dragging) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 400f), label = "swipe")
+        val swipePx = with(androidx.compose.ui.platform.LocalDensity.current) { 70.dp.toPx() }
+        Box(Modifier.weight(1f).height(48.dp)
+            .pointerInput(Host.tabs.size, Host.cur) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true; dragX = 0f },
+                    onDragEnd = {
+                        val i = Host.cur
+                        val to = if (dragX <= -swipePx) i + 1 else if (dragX >= swipePx) i - 1 else i
+                        dragging = false
+                        if (to != i && to in Host.tabs.indices) { Host.cur = to; Host.barVisible = true }
+                    },
+                    onDragCancel = { dragging = false },
+                    onHorizontalDrag = { c, d -> c.consume(); dragX = (dragX + d).coerceIn(-swipePx * 1.6f, swipePx * 1.6f) }
+                )
+            }
+            .graphicsLayer { translationX = shift * 0.45f }
+            .glass(PillShape)) {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(48.dp).bubble(onClick = onMenu), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.Menu, t("Menü", "Menu"), tint = fg, modifier = Modifier.size(22.dp))
@@ -1287,6 +1307,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.20", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.22", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }
