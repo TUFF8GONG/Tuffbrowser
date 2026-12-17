@@ -56,10 +56,14 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -175,8 +179,9 @@ private fun captureThumb(tab: Tab) {
 @Composable
 fun BrowserScreen(onSync: () -> Unit) {
     val ctx = LocalContext.current
-    val dark = when (Store.theme) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
-    val pageBg = if (dark) Color(0xFF0B0D2A) else Color.White
+    Store.sysDark = isSystemInDarkTheme()
+    val dark = Store.effective != ThemeMode.LIGHT
+    val pageBg = themeBase()
     val bd = rememberLayerBackdrop { drawRect(pageBg); drawContent() }
     val tab = Host.current
     val webShowing = tab != null && (tab.webView != null || tab.url.isNotBlank())
@@ -185,8 +190,16 @@ fun BrowserScreen(onSync: () -> Unit) {
     val webLive = webShowing && glassOn && Store.glassMode == 0
     val webSnap = webShowing && glassOn && Store.glassMode == 1
     val act = ctx as? android.app.Activity
+    // Sitenin rengi bilinirse durum ve gezinme çubuğu onu alır; yoksa uygulama teması
+    val useSite = webShowing && tab?.pageColor != null
+    val siteColor by androidx.compose.animation.animateColorAsState(tab?.pageColor ?: pageBg, tween(300), label = "siteColor")
+    val lightBars = if (useSite) siteColor.luminance() > 0.5f else (webShowing && !dark)
     androidx.compose.runtime.SideEffect {
-        act?.window?.let { w -> androidx.core.view.WindowCompat.getInsetsController(w, w.decorView).isAppearanceLightStatusBars = !(if (webShowing) dark else true) }
+        act?.window?.let { w ->
+            val c = androidx.core.view.WindowCompat.getInsetsController(w, w.decorView)
+            c.isAppearanceLightStatusBars = lightBars
+            c.isAppearanceLightNavigationBars = lightBars
+        }
     }
     val snap = remember { mutableStateOf<ImageBitmap?>(null) }
     val snapBd = rememberLayerBackdrop { drawRect(pageBg); drawContent() }
@@ -231,6 +244,19 @@ fun BrowserScreen(onSync: () -> Unit) {
             try { t.webView?.evaluateJavascript("(window.__tuffHas|0)") { r -> t.hasFixed = (r == "1") } } catch (_: Throwable) {}
         }
     }
+    // Sayfa rengi: durum ve gezinme çubuğu sitenin arka planına uysun
+    LaunchedEffect(tab?.id) {
+        while (true) {
+            kotlinx.coroutines.delay(900L)
+            val t = Host.current ?: continue
+            try {
+                t.webView?.evaluateJavascript(COLOR_JS) { r ->
+                    val p = r?.trim('"')?.split(',')?.mapNotNull { it.toIntOrNull() }
+                    t.pageColor = if (p != null && p.size == 4 && p[3] > 200) Color(p[0], p[1], p[2]) else null
+                }
+            } catch (_: Throwable) {}
+        }
+    }
 
     BackHandler(enabled = Host.customView != null) { Host.customCb?.onCustomViewHidden(); Host.customView = null; Host.customCb = null }
     BackHandler(enabled = Host.customView == null && (menuOpen || panel != null || editing || find != null || Host.linkMenu != null)) {
@@ -271,6 +297,20 @@ fun BrowserScreen(onSync: () -> Unit) {
                 }
             }
 
+            // Durum çubuğu alanı: sitenin rengiyle dolar (WebView bu alanın altından başlıyor)
+            if (useSite) Box(Modifier.align(Alignment.TopStart).fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(siteColor))
+            // Yükleme çubuğu: alt çubuk küçülse ya da gizlense de her zaman görünür (durum çubuğunun hemen altında)
+            if (tab != null && webShowing) {
+                val pr by androidx.compose.animation.core.animateFloatAsState(
+                    if (tab.loading) (tab.progress.coerceIn(4, 100) / 100f) else 1f,
+                    androidx.compose.animation.core.tween(220), label = "loadbar")
+                val show by androidx.compose.animation.core.animateFloatAsState(
+                    if (tab.loading) 1f else 0f, androidx.compose.animation.core.tween(if (tab.loading) 80 else 350), label = "loadbarA")
+                if (show > 0.01f) Box(Modifier.align(Alignment.TopStart).statusBarsPadding().fillMaxWidth().height(3.dp).graphicsLayer { alpha = show }) {
+                    Box(Modifier.fillMaxWidth(pr).fillMaxHeight().background(Accent, RoundedCornerShape(topEndPercent = 50, bottomEndPercent = 50)))
+                }
+            }
+
             // 2) Cam arayüz
             CompositionLocalProvider(LocalBackdrop provides (if (!webShowing || webLive) bd else if (webSnap && snapReady) snapBd else null)) {
                 var lastFind by remember { mutableStateOf("") }
@@ -282,7 +322,10 @@ fun BrowserScreen(onSync: () -> Unit) {
                     exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 2 }
                 ) { if (tab != null) FindBar(tab, find ?: lastFind, { find = it }, { tab.webView?.clearMatches(); find = null }) }
                 // Android gezinme çubuğunun arkası: tam genişlikte cam şerit (Chrome'daki siyah alanın yerine)
-                if (navDp > 0f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navDp.dp).glass(androidx.compose.foundation.shape.RoundedCornerShape(0.dp)))
+                if (navDp > 0f) {
+                    if (useSite) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navDp.dp).background(siteColor))
+                    else Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(navDp.dp).glass(androidx.compose.foundation.shape.RoundedCornerShape(0.dp)))
+                }
                 if (menuOpen || Host.linkMenu != null) Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { menuOpen = false })
 
                 Column(
@@ -657,7 +700,16 @@ private fun MenuCard(tab: Tab, onClose: () -> Unit, onPanel: (String) -> Unit, o
 @Composable
 private fun BoxScope.StartPageContent(incognito: Boolean, onSearch: () -> Unit) {
     val fg = Color.White
-    Column(Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    var q by remember { mutableStateOf(TextFieldValue("")) }
+    var online by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(q.text) {
+        val s = q.text.trim()
+        if (s.isEmpty() || (s.contains('.') && !s.contains(' ') && s.length > 3) || s.startsWith("http")) { online = emptyList(); return@LaunchedEffect }
+        kotlinx.coroutines.delay(90)
+        online = fetchSuggestions(s)
+    }
+    val go = { s: String -> if (s.isNotBlank()) { Host.open(s); q = TextFieldValue("") } }
+    Column(Modifier.align(Alignment.Center).imePadding().verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (incognito) {
             Icon(Icons.Filled.VisibilityOff, null, tint = fg.copy(alpha = 0.9f), modifier = Modifier.size(54.dp))
             Spacer(Modifier.height(12.dp))
@@ -682,16 +734,28 @@ private fun BoxScope.StartPageContent(incognito: Boolean, onSearch: () -> Unit) 
             Box(Modifier.size(56.dp).clickable { Host.newTab("", incognito = incognito) }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Add, t("Yeni sekme", "New tab"), tint = fg, modifier = Modifier.size(24.dp))
             }
-            Box(Modifier.weight(1f).fillMaxHeight().clickable(onClick = onSearch), contentAlignment = Alignment.CenterStart) {
-                Text(t("Google'da ara veya adres yaz", "Search Google or type URL"), color = fg.copy(alpha = 0.85f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
+                if (q.text.isEmpty()) Text(t("Google'da ara veya adres yaz", "Search Google or type URL"), color = fg.copy(alpha = 0.85f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                androidx.compose.foundation.text.BasicTextField(
+                    value = q, onValueChange = { q = it }, singleLine = true,
+                    textStyle = androidx.compose.ui.text.TextStyle(color = fg, fontSize = 16.sp),
+                    cursorBrush = SolidColor(Accent),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, keyboardType = KeyboardType.Uri),
+                    keyboardActions = KeyboardActions(onGo = { go(q.text) }),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            Box(Modifier.size(52.dp).clickable { Host.voiceSearch?.invoke() }, contentAlignment = Alignment.Center) {
+            if (q.text.isNotEmpty()) Box(Modifier.size(44.dp).clickable { q = TextFieldValue("") }, contentAlignment = Alignment.Center) {
+                Icon(Icons.Filled.Close, t("Temizle", "Clear"), tint = fg.copy(alpha = 0.8f), modifier = Modifier.size(20.dp))
+            } else Box(Modifier.size(52.dp).clickable { Host.voiceSearch?.invoke() }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.Mic, t("Sesli arama", "Voice search"), tint = fg, modifier = Modifier.size(23.dp))
             }
-            Box(Modifier.size(52.dp).clickable { Host.open("https://lens.google.com/") }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(52.dp).clickable { Host.lensSearch?.invoke() ?: Host.open("https://lens.google.com/") }, contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.CameraAlt, "Lens", tint = fg, modifier = Modifier.size(23.dp))
             }
         }
+        if (q.text.isNotBlank()) { Spacer(Modifier.height(10.dp)); Suggestions(q.text, online) { go(it) } }
+        if (q.text.isBlank()) {
         Spacer(Modifier.height(12.dp))
         // AI Modu · Gizli sekme
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -728,6 +792,19 @@ private fun BoxScope.StartPageContent(incognito: Boolean, onSearch: () -> Unit) 
                     repeat(4 - row.size) { Spacer(Modifier.width(72.dp)) }
                 }
             }
+            val top = remember(Store.history.size) { topSites(10) }
+            if (top.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(t("En çok ziyaret edilenler", "Most visited"), color = fg.copy(alpha = 0.75f), fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.Start).padding(start = 6.dp, bottom = 10.dp))
+                top.chunked(5).forEach { row ->
+                    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        row.forEach { s -> TopSiteTile(s) }
+                        repeat(5 - row.size) { Spacer(Modifier.width(58.dp)) }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
         }
     }
 }
@@ -736,11 +813,11 @@ private fun BoxScope.StartPageContent(incognito: Boolean, onSearch: () -> Unit) 
 private fun StartPage(incognito: Boolean, onSearch: () -> Unit) {
     val land = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
     Box(Modifier.fillMaxSize()) {
-        Image(painterResource(if (land) R.drawable.bg_glass_land else R.drawable.bg_glass_port), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Wallpaper(land)
         // Başlangıç sayfasındaki cam yüzeyler duvar kâğıdını örneklesin diye ayrı bir yakalama katmanı
         val inner = rememberLayerBackdrop { drawContent() }
         Box(Modifier.fillMaxSize().layerBackdrop(inner)) {
-            Image(painterResource(if (land) R.drawable.bg_glass_land else R.drawable.bg_glass_port), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Wallpaper(land)
         }
         CompositionLocalProvider(LocalBackdrop provides inner, LocalIsDark provides true) {
             Box(Modifier.fillMaxSize()) {
@@ -748,6 +825,21 @@ private fun StartPage(incognito: Boolean, onSearch: () -> Unit) {
                 StartPageContent(incognito, onSearch)
             }
         }
+    }
+}
+
+@Composable
+private fun TopSiteTile(s: TopSite) {
+    val ctx = LocalContext.current
+    val bmp by produceState<android.graphics.Bitmap?>(null, s.host) { value = Favicons.get(ctx, s.host) }
+    Column(Modifier.width(58.dp).clickable { Host.open(s.url) }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(52.dp).glass(RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            val b = bmp
+            if (b != null) Image(b.asImageBitmap(), s.host, Modifier.size(30.dp).clip(RoundedCornerShape(6.dp)))
+            else Text((s.host.firstOrNull() ?: '•').uppercaseChar().toString(), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(s.host.substringBefore('.').ifBlank { s.host }.replaceFirstChar { it.uppercaseChar() }, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -761,7 +853,7 @@ private fun Panel(title: String, onClose: () -> Unit, wide: Boolean, header: Boo
         Box(Modifier.fillMaxSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}) {
             // Cam yüzeylerin örnekleyeceği katman: duvar kâğıdı + karartma
             Box(Modifier.fillMaxSize().layerBackdrop(inner)) {
-                Image(painterResource(if (land) R.drawable.bg_glass_land else R.drawable.bg_glass_port), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Wallpaper(land)
                 Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)))
             }
             CompositionLocalProvider(LocalBackdrop provides inner) {
@@ -1028,13 +1120,27 @@ private fun TabsPanel(onClose: () -> Unit) {
     val fg = Color.White
     var incog by remember { mutableStateOf(Host.current?.incognito == true) }
     val ghosts = remember { mutableStateListOf<Ghost>() }
-    Box(Modifier.fillMaxSize()) {
+    var swipe by remember { mutableStateOf(0f) }
+    Box(Modifier.fillMaxSize().pointerInput(Unit) {
+        detectHorizontalDragGestures(
+            onDragStart = { swipe = 0f },
+            onDragEnd = { if (swipe < -120f) incog = true else if (swipe > 120f) incog = false },
+            onHorizontalDrag = { _, d -> swipe += d }
+        )
+    }) {
         Row(Modifier.align(Alignment.TopStart).padding(start = 14.dp, top = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             GlassChip(t("Sekmeler", "Tabs") + " ${Host.tabs.count { !it.incognito }}", !incog) { incog = false }
             GlassChip(t("Gizli", "Incognito") + " ${Host.tabs.count { it.incognito }}", incog) { incog = true }
         }
         if (Host.tabs.none { it.incognito == incog }) {
-            Text(if (incog) t("Gizli sekme yok", "No incognito tabs") else t("Sekme yok", "No tabs"), color = fg.copy(alpha = 0.6f), fontSize = 15.sp, modifier = Modifier.align(Alignment.Center))
+            // Boş görünüm: buradan tek dokunuşla yeni (gizli) sekme açılır
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(if (incog) Icons.Filled.VisibilityOff else Icons.Filled.Add, null, tint = fg.copy(alpha = 0.7f), modifier = Modifier.size(44.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(if (incog) t("Açık gizli sekme yok", "No incognito tabs open") else t("Açık sekme yok", "No tabs open"), color = fg.copy(alpha = 0.75f), fontSize = 15.sp)
+                Spacer(Modifier.height(16.dp))
+                GlassPill(if (incog) t("Yeni gizli sekme", "New incognito tab") else t("Yeni sekme", "New tab"), height = 50.dp) { Host.newTab("", incognito = incog); onClose() }
+            }
         }
         LazyVerticalGrid(GridCells.Fixed(2), contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 52.dp, bottom = 96.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1247,7 +1353,11 @@ private fun SettingsPanel(onSync: () -> Unit) {
         item {
             card {
                 Text(t("Görünüm", "Appearance"), color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                chips(listOf(t("Sistem", "System"), t("Açık", "Light"), t("Koyu", "Dark")), Store.theme) { Store.theme = it }
+                val tm = ThemeMode.values()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chips(tm.take(3).map { it.label }, Store.themeMode.ordinal.takeIf { it < 3 } ?: -1) { Store.themeMode = tm[it] }
+                }
+                chips(tm.drop(3).map { it.label }, (Store.themeMode.ordinal - 3).takeIf { it >= 0 } ?: -1) { Store.themeMode = tm[it + 3] }
                 toggle(t("Gerçek cam bulanıklığı (Android 12+)", "Real glass blur (Android 12+)"), Store.lens) { Store.lens = it }
                 if (Store.lens) {
                     Text(t("Sayfa üstünde cam yöntemi", "Glass method over pages"), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
@@ -1307,6 +1417,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.22", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.28", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

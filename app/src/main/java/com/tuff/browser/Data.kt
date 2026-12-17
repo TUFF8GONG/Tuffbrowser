@@ -26,6 +26,14 @@ val SEARCH_ENGINES = listOf(
 )
 
 /** Kalıcı ayarlar, yer imleri ve geçmiş. Dosyalar uygulamanın özel klasöründe JSON olarak tutulur. */
+enum class ThemeMode {
+    GLASS, RED, YELLOW, AMOLED, LIGHT, SYSTEM;
+    val label: String get() = when (this) {
+        GLASS -> "Purple"; RED -> "Red"; YELLOW -> "Gold"
+        AMOLED -> t("Koyu (AMOLED)", "Dark (AMOLED)"); LIGHT -> t("Açık", "Light"); SYSTEM -> t("Sistem", "System")
+    }
+}
+
 object Store {
     private lateinit var dir: File
     private lateinit var prefs: android.content.SharedPreferences
@@ -51,7 +59,11 @@ object Store {
     var glassMode by mutableStateOf(0)        // 0 canlı, 1 anlık görüntü
     var desktopDefault by mutableStateOf(false)
     var forceDark by mutableStateOf(false)
-    var theme by mutableStateOf(0)            // 0 sistem, 1 açık, 2 koyu
+    var theme by mutableStateOf(0)            // eski ayar (yalnızca taşıma için)
+    var themeMode by mutableStateOf(ThemeMode.GLASS)
+    var sysDark by mutableStateOf(true)       // sistem koyu temada mı (BrowserScreen günceller)
+    /** Sistem seçiliyse gerçek görünüm: koyuysa AMOLED, açıksa Açık. */
+    val effective: ThemeMode get() = if (themeMode == ThemeMode.SYSTEM) (if (sysDark) ThemeMode.AMOLED else ThemeMode.LIGHT) else themeMode
     var homepage by mutableStateOf("")
     var lastSync by mutableStateOf(0L)
     var syncOn by mutableStateOf(false)
@@ -75,6 +87,8 @@ object Store {
         desktopDefault = prefs.getBoolean("desktop", false)
         forceDark = prefs.getBoolean("forceDark", false)
         theme = prefs.getInt("theme", 0)
+        themeMode = try { ThemeMode.valueOf(prefs.getString("themeMode", null) ?: throw IllegalStateException()) }
+        catch (_: Throwable) { when (theme) { 1 -> ThemeMode.LIGHT; 0 -> if (prefs.contains("theme")) ThemeMode.SYSTEM else ThemeMode.GLASS; else -> ThemeMode.GLASS } }
         homepage = prefs.getString("home", "") ?: ""
         lastSync = prefs.getLong("lastSync", 0L)
         syncOn = prefs.getBoolean("syncOn", false)
@@ -99,7 +113,7 @@ object Store {
         prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putInt("glassMode", glassMode).putBoolean("liftFixed", liftFixed).putBoolean("desktop", desktopDefault)
             .putBoolean("p3c2", blockThirdCookies).putBoolean("ptrk", trackerBlock).putBoolean("pstrip", stripParams).putBoolean("pgpc", gpc)
             .putBoolean("phttps", httpsOnly).putBoolean("pref", trimReferrer).putBoolean("pfp2", fingerprint).putBoolean("prtc", webrtcRelay).putBoolean("pclear", clearOnExit)
-            .putBoolean("forceDark", forceDark).putInt("theme", theme).putString("home", homepage)
+            .putBoolean("forceDark", forceDark).putInt("theme", theme).putString("themeMode", themeMode.name).putString("home", homepage)
             .putLong("lastSync", lastSync).putBoolean("syncOn", syncOn).apply()
     }
 

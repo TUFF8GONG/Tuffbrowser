@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
+import okhttp3.MediaType.Companion.toMediaType
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
@@ -30,6 +31,7 @@ class MainActivity : ComponentActivity() {
         val txt = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
         if (!txt.isNullOrBlank()) Host.open(txt)
     }
+    private val lensPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> if (uri != null) lensUpload(uri) }
     private val syncLauncher = registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         Sync.onConsentResult(this, r.data)
     }
@@ -49,6 +51,14 @@ class MainActivity : ComponentActivity() {
                     .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM))
             } catch (_: Throwable) { android.widget.Toast.makeText(this, t("Sesli arama bu cihazda kullanılamıyor", "Voice search is not available on this device"), android.widget.Toast.LENGTH_SHORT).show() }
         }
+        Host.lensSearch = {
+            // 1) Google uygulaması varsa gerçek Lens'i aç; 2) yoksa görsel seç, Google'ın görsel arama adresine yükle
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).setPackage("com.google.android.googlequicksearchbox"))
+            } catch (_: Throwable) {
+                try { lensPicker.launch("image/*") } catch (_: Throwable) { Host.open("https://lens.google.com/") }
+            }
+        }
         Host.fileChooser = { cb, params ->
             fileCb?.onReceiveValue(null)
             fileCb = cb
@@ -64,6 +74,36 @@ class MainActivity : ComponentActivity() {
             BrowserScreen(onSync = { startSync() })
         }
         handleIntent(intent)
+    }
+
+    /** Seçilen görseli küçültüp Google'a yükler; dönen sonuç adresini sekmede açar. */
+    private fun lensUpload(uri: Uri) {
+        android.widget.Toast.makeText(this, t("Görsel aranıyor…", "Searching image…"), android.widget.Toast.LENGTH_SHORT).show()
+        Thread {
+            var target: String? = null
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw java.io.IOException("empty")
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                var ss = 1
+                while (o.outWidth / ss > 1600 || o.outHeight / ss > 1600) ss *= 2
+                val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+                val out = java.io.ByteArrayOutputStream()
+                bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                val body = okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+                    .addFormDataPart("encoded_image", "image.jpg", okhttp3.RequestBody.create("image/jpeg".toMediaType(), out.toByteArray()))
+                    .addFormDataPart("image_content", "").build()
+                val client = okhttp3.OkHttpClient.Builder().followRedirects(false).callTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build()
+                val resp = client.newCall(okhttp3.Request.Builder().url("https://www.google.com/searchbyimage/upload").post(body)
+                    .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36").build()).execute()
+                target = resp.header("Location")?.takeIf { resp.code in 300..399 }
+                resp.close()
+            } catch (_: Throwable) {}
+            runOnUiThread {
+                if (target != null) Host.open(target, true)
+                else { android.widget.Toast.makeText(this, t("Lens araması başlatılamadı", "Couldn't start Lens search"), android.widget.Toast.LENGTH_LONG).show(); Host.open("https://lens.google.com/") }
+            }
+        }.start()
     }
 
     private fun applyImmersive(on: Boolean) {

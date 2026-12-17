@@ -106,6 +106,6 @@ object Privacy {
         try { CookieManager.getInstance().removeAllCookies(null); CookieManager.getInstance().flush() } catch (_: Throwable) {}
         try { WebStorage.getInstance().deleteAllData() } catch (_: Throwable) {}
         try { Host.tabs.forEach { it.webView?.clearCache(true) } } catch (_: Throwable) {}
-        if (clearHistory) try { Store.clearHistory() } catch (_: Throwable) {}
+        if (clearHistory) try { Store.clearHistory(); Favicons.clear(Host.appCtx) } catch (_: Throwable) {}
     }
 }

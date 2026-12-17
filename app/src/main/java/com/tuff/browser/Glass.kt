@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,14 +37,47 @@ val LocalIsDark = staticCompositionLocalOf { true }
 /** Cam yüzeylerin örnekleyeceği arka plan (web içeriği). Cam yüzeyler bu katmanın KARDEŞİ olmalı, içinde değil. */
 val LocalBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
-val Accent = Color(0xFF7C5CFF)
+val Accent: Color get() = when (Store.effective) {
+    ThemeMode.RED -> Color(0xFFFF6B6B)
+    ThemeMode.YELLOW -> Color(0xFFD4B14E)
+    ThemeMode.AMOLED -> Color(0xFF64B5F6)
+    ThemeMode.LIGHT -> Color(0xFF1E88E5)
+    else -> Color(0xFF7C5CFF)
+}
+
+/** Temaya göre sayfa/zemin rengi (cam yüzeylerin örneklediği taban). */
+fun themeBase(): Color = when (Store.effective) {
+    ThemeMode.RED -> Color(0xFF140204)
+    ThemeMode.YELLOW -> Color(0xFF13100A)
+    ThemeMode.AMOLED -> Color.Black
+    ThemeMode.LIGHT -> Color.White
+    else -> Color(0xFF0B0D2A)
+}
+
+/** Panellerin ve başlangıç sayfasının duvar kâğıdı; AMOLED'de düz siyah. */
+@Composable
+fun Wallpaper(land: Boolean) {
+    val res: Int? = when (Store.effective) {
+        ThemeMode.RED -> if (land) R.drawable.bg_red_land else R.drawable.bg_red_port
+        ThemeMode.YELLOW -> if (land) R.drawable.bg_yellow_land else R.drawable.bg_yellow_port
+        ThemeMode.AMOLED -> null
+        else -> if (land) R.drawable.bg_glass_land else R.drawable.bg_glass_port
+    }
+    if (res != null) androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(res), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+    else Box(Modifier.fillMaxSize().background(Color.Black))
+}
 
 /** iOS "liquid glass" yüzey: gerçek bulanıklık + mercek (Android 12+ / 13+); efekt kapalıysa yarı saydam düz cam. */
 @Composable
 fun Modifier.glass(shape: CornerBasedShape = CircleShape): Modifier {
     val dark = LocalIsDark.current
     val bd = LocalBackdrop.current
-    val tint = if (dark) Color(0xFF1C1C24) else Color(0xFFF7F7FA)
+    val tint = if (dark) when (Store.effective) {
+        ThemeMode.RED -> Color(0xFF2A0508)
+        ThemeMode.YELLOW -> Color(0xFF241B05)
+        ThemeMode.AMOLED -> Color(0xFF1C1C1E)
+        else -> Color(0xFF1C1C24)
+    } else Color(0xFFF7F7FA)
     val edgeTop = if (dark) Color.White.copy(alpha = 0.40f) else Color.White
     val edgeBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.08f)
     val real = bd != null && Store.lens && Build.VERSION.SDK_INT >= 31

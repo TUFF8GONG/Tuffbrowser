@@ -53,6 +53,7 @@ class Tab(val id: Int, startUrl: String, val incognito: Boolean = false) {
     /** Sayfada görünür, alta yapışık bir öğe (alt menü, çerez penceresi…) var mı */
     var hasFixed by mutableStateOf(false)
     var blocked by mutableStateOf(0)
+    var pageColor by mutableStateOf<androidx.compose.ui.graphics.Color?>(null)   // sitenin arka plan/tema rengi
     @Volatile var touchLink: String = ""
     var upgradedFrom by mutableStateOf<String?>(null)
     /** WebView henüz yokken yüklenecek adres */
@@ -87,6 +88,7 @@ object Host {
     val incognitoIsolated: Boolean get() = try { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) } catch (_: Throwable) { false }
     const val INCOG_PROFILE = "incognito"
     var voiceSearch: (() -> Unit)? = null
+    var lensSearch: (() -> Unit)? = null
 
     fun newTab(url: String = "", select: Boolean = true, incognito: Boolean = false): Tab {
         val t = Tab(nextId++, url, incognito)
@@ -153,6 +155,12 @@ fun applyDesktop(tab: Tab) {
     wv.settings.loadWithOverviewMode = tab.desktop
     wv.reload()
 }
+
+/** Sitenin tema rengi (meta theme-color) ya da gövde/sayfa arka plan rengi; "r,g,b,a" ya da boş döner. */
+const val COLOR_JS = "(function(){try{var c='';var ms=document.querySelectorAll('meta[name=theme-color]');for(var i=0;i<ms.length;i++){var md=ms[i].media;if(!md||matchMedia(md).matches){c=ms[i].content;break}}" +
+    "function ok(v){return v&&v!=='transparent'&&!/rgba\\(\\s*0,\\s*0,\\s*0,\\s*0\\s*\\)/.test(v)}" +
+    "if(!ok(c)){c=document.body?getComputedStyle(document.body).backgroundColor:'';if(!ok(c))c=getComputedStyle(document.documentElement).backgroundColor}" +
+    "if(!ok(c))return '';var cv=document.createElement('canvas');cv.width=cv.height=1;var x=cv.getContext('2d');x.fillStyle='#fff';x.fillStyle=c;x.fillRect(0,0,1,1);var d=Object.getPrototypeOf(x).getImageData.call(x,0,0,1,1).data;return d[0]+','+d[1]+','+d[2]+','+d[3]}catch(e){return ''}})()"
 
 private const val LINK_JS = "(function(){try{document.addEventListener('touchstart',function(e){var h='';try{var n=e.target;while(n&&n!==document){if(n.tagName==='A'&&n.href){h=n.href;break}n=n.parentNode||n.host}}catch(x){}try{__tuff.l(h)}catch(x){}},{capture:true,passive:true})}catch(e){}})();"
 private val safeSchemes = setOf("http", "https", "about", "data", "blob", "javascript", "file")
@@ -246,8 +254,9 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
                     var up = false
                     if (Store.httpsOnly && Privacy.upgradable(Uri.parse(target))) { tab.upgradedFrom = target; target = "https" + target.removePrefix("http"); up = true }
                     else tab.upgradedFrom = null
-                    if (up || target != u.toString() || Store.gpc) { view.loadUrl(target, Privacy.headers()); return true }
+                    if (up || target != u.toString() || Store.gpc) { tab.loading = true; tab.progress = 5; view.loadUrl(target, Privacy.headers()); return true }
                 }
+                if (request.isForMainFrame) { tab.loading = true; tab.progress = 5 }
                 return false
             }
             if (scheme in safeSchemes) return false
@@ -293,6 +302,7 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
 
     wv.webChromeClient = object : WebChromeClient() {
         override fun onProgressChanged(view: WebView?, newProgress: Int) { tab.progress = newProgress }
+        override fun onReceivedIcon(view: WebView?, icon: android.graphics.Bitmap?) { if (!tab.incognito && icon != null) Favicons.save(view?.url ?: tab.url, icon) }
         override fun onReceivedTitle(view: WebView?, title: String?) { tab.title = title ?: "" }
         override fun onCreateWindow(view: WebView?, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message?): Boolean {
             if (resultMsg == null) return false
