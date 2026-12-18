@@ -228,17 +228,8 @@ fun BrowserScreen(onSync: () -> Unit) {
     val density = androidx.compose.ui.platform.LocalDensity.current
     val navDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
     val barUp = Host.barVisible
-    LaunchedEffect(tab?.id, barUp, editing, navDp, Store.liftFixed, tab?.hasFixed) {
-        tab?.let {
-            // Sayfa artık gezinme çubuğunun üstünde bitiyor; boşluklar o kenara göre hesaplanır
-            val px = when {
-                barUp && !editing -> 67f
-                it.hasFixed -> 0f             // küçülen çubuk gizlenir, sayfanın alt öğesi en altta kalır
-                else -> 48f - 8f
-            }
-            updateBarInset(it, px.toInt())
-        }
-    }
+    // Alta yapışık öğe varken WebView, adres çubuğunun üstünde biter (Chrome/Safari gibi); öğe çubuğun altına girmez
+    val liftDp = if (Store.liftFixed && tab?.hasFixed == true && barUp && !editing) 67.dp else 0.dp
     // Sayfada alta yapışık öğe var mı? (JS her taramada window.__tuffHas yazar)
     LaunchedEffect(tab?.id, Store.liftFixed) {
         while (true) {
@@ -278,7 +269,7 @@ fun BrowserScreen(onSync: () -> Unit) {
     }
 
     CompositionLocalProvider(LocalIsDark provides dark) {
-        Box(Modifier.fillMaxSize().background(pageBg)) {
+        Box(Modifier.fillMaxSize().background(if (useSite) siteColor else pageBg)) {
             // 0) Sayfa anlık görüntüsü: WebView'in altında, yalnızca cam için örneklenir
             if (webSnap) Box(Modifier.fillMaxSize().layerBackdrop(snapBd)) { SnapLayer(snap) }
             // 1) İçerik (cam yüzeylerin örnekleyeceği katman)
@@ -286,7 +277,7 @@ fun BrowserScreen(onSync: () -> Unit) {
                 if (tab != null && (tab.webView != null || tab.url.isNotBlank())) {
                     androidx.compose.runtime.key(tab.id) {
                         AndroidView(
-                            modifier = Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars),
+                            modifier = Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = liftDp),
                             update = { v -> v.setLayerType(if (Store.glassMode == 0 && Store.lens) android.view.View.LAYER_TYPE_HARDWARE else android.view.View.LAYER_TYPE_NONE, null) },
                             factory = { c ->
                                 val wv = tab.webView ?: createWebView(c, tab).also { tab.webView = it }
@@ -1063,7 +1054,7 @@ private fun DlItem(d: Dl, menuOpen: Boolean, toggleMenu: () -> Unit) {
         else -> prog + (if (tk.speed > 0) " • ${fmtSize(tk.speed)}/s" else "") + eta
     }
     val showBar = (st == DlStatus.RUNNING || st == DlStatus.PAUSED || st == DlStatus.FAILED) && tk.total > 0
-    Column(Modifier.fillMaxWidth().glass(CardShape).animateContentSize(iosSpring())) {
+    Column(Modifier.fillMaxWidth().glass(CardShape)) {
         if (kind == "image" && ok) {
             DlThumb(uri, Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).clickable { open() })
         }
@@ -1349,7 +1340,7 @@ private fun SettingsPanel(onSync: () -> Unit) {
     val ctx = LocalContext.current
     val fg = Color.White
     @Composable fun card(content: @Composable () -> Unit) {
-        Column(Modifier.fillMaxWidth().glass(CardShape).animateContentSize(iosSpring()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+        Column(Modifier.fillMaxWidth().glass(CardShape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     }
     @Composable fun toggle(label: String, v: Boolean, on: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1395,9 +1386,15 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
                 chips(tm.drop(3).map { it.label }, (Store.themeMode.ordinal - 3).takeIf { it >= 0 } ?: -1) { Store.themeMode = tm[it + 3] }
                 toggle(t("Gerçek cam bulanıklığı (Android 12+)", "Real glass blur (Android 12+)"), Store.lens) { Store.lens = it }
-                if (Store.lens) {
-                    Text(t("Sayfa üstünde cam yöntemi", "Glass method over pages"), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
-                    chips(listOf(t("Canlı", "Live"), t("Anlık görüntü", "Snapshot")), Store.glassMode) { Store.glassMode = it }
+                AnimatedVisibility(
+                    visible = Store.lens,
+                    enter = androidx.compose.animation.expandVertically(iosSpring()) + fadeIn(tween(200)),
+                    exit = androidx.compose.animation.shrinkVertically(tween(220, easing = IosEase)) + fadeOut(tween(140))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(t("Sayfa üstünde cam yöntemi", "Glass method over pages"), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
+                        chips(listOf(t("Canlı", "Live"), t("Anlık görüntü", "Snapshot")), Store.glassMode) { Store.glassMode = it }
+                    }
                 }
                 toggle(t("Çerez/açılır pencereleri çubuğun üstüne taşı", "Lift page popups above the bar"), Store.liftFixed) { Store.liftFixed = it }
                 toggle(t("Sayfaları karart (deneysel)", "Dark web pages (experimental)"), Store.forceDark) { Store.forceDark = it; Host.tabs.forEach { tb ->
@@ -1457,6 +1454,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.30", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.32", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

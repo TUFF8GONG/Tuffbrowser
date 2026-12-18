@@ -384,20 +384,19 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
 /** Sayfadaki "position:fixed; bottom:…" öğeleri (çerez penceresi, sohbet balonu…) cam çubuğun üstünde kalsın diye yukarı iter. */
 private const val BAR_JS = """(function(b){
  if(window.__tuffBar){window.__tuffBar(b);return;}
- var bar=b,pend=false,has=false;
+ var pend=false,has=false;
  function one(el){
   var cs=getComputedStyle(el);
-  if(cs.position!=='fixed'||cs.bottom==='auto')return;
-  var o=el.__tb;
-  if(o===undefined){var cur=parseFloat(cs.bottom);if(!(cur<160))return;o=el.__tb=cur;}
-  if(el.offsetHeight>20&&cs.display!=='none'&&cs.visibility!=='hidden')has=true;
-  var want=(o+bar)+'px';
-  if(el.style.getPropertyValue('bottom')!==want||el.style.getPropertyPriority('bottom')!=='important')el.style.setProperty('bottom',want,'important');
+  if(cs.position!=='fixed'||cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0')return;
+  var r=el.getBoundingClientRect(),h=window.innerHeight;
+  // Alt kenara yapışan, tam ekran olmayan öğe (çerez kutusu, "Kaydol" düğmesi, sohbet balonu…); bottom/top/transform fark etmez
+  if(r.height>20&&r.width>40&&r.height<h*0.5&&r.bottom>=h-6&&r.top<h)has=true;
  }
  function scan(){pend=false;has=false;var all=document.body?document.body.getElementsByTagName('*'):[];for(var i=0;i<all.length&&i<4000;i++){try{one(all[i])}catch(e){}}window.__tuffHas=has?1:0;}
  function sched(){if(!pend){pend=true;setTimeout(scan,250);}}
  try{new MutationObserver(sched).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});}catch(e){}
- window.__tuffBar=function(n){bar=n;scan();};
+ try{window.addEventListener('resize',sched);}catch(e){}
+ window.__tuffBar=function(n){scan();};
  scan();
 })(__BAR__);"""
 
