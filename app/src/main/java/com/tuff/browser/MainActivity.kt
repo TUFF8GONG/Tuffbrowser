@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
         installCrashLogger(applicationContext)
         enableEdgeToEdge()
         Store.init(applicationContext)
+        Downloader.init(applicationContext)
         Host.appCtx = applicationContext
         Engine.load(applicationContext)
         if (Host.tabs.isEmpty()) Host.restore()

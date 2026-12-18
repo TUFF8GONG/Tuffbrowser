@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -88,6 +89,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.CameraAlt
@@ -318,8 +321,8 @@ fun BrowserScreen(onSync: () -> Unit) {
                 AnimatedVisibility(
                     visible = find != null && tab != null,
                     modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding(),
-                    enter = fadeIn(tween(200)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 2 } + scaleIn(tween(240), 0.94f, TransformOrigin(0.5f, 0f)),
-                    exit = fadeOut(tween(130)) + slideOutVertically(tween(160)) { -it / 2 }
+                    enter = fadeIn(tween(160)) + slideInVertically(iosPop()) { -it } + scaleIn(iosPop(), 0.9f, TransformOrigin(0.5f, 0f)),
+                    exit = fadeOut(tween(140)) + slideOutVertically(tween(220, easing = IosEase)) { -it } + scaleOut(tween(220, easing = IosEase), 0.94f, TransformOrigin(0.5f, 0f))
                 ) { if (tab != null) FindBar(tab, find ?: lastFind, { find = it }, { tab.webView?.clearMatches(); find = null }) }
                 // Android gezinme çubuğunun arkası: tam genişlikte cam şerit (Chrome'daki siyah alanın yerine)
                 if (navDp > 0f) {
@@ -335,8 +338,8 @@ fun BrowserScreen(onSync: () -> Unit) {
                     if (Engine.outdated && tab?.url.isNullOrBlank()) EngineBanner()
                     AnimatedVisibility(
                         visible = menuOpen && tab != null,
-                        enter = fadeIn(tween(180)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), 0.82f, TransformOrigin(0f, 1f)) + slideInVertically(tween(220)) { it / 8 },
-                        exit = fadeOut(tween(120)) + scaleOut(tween(160), 0.9f, TransformOrigin(0f, 1f))
+                        enter = fadeIn(tween(140)) + scaleIn(iosPop(), 0.6f, TransformOrigin(0f, 1f)) + slideInVertically(iosSpring()) { it / 10 },
+                        exit = fadeOut(tween(110)) + scaleOut(tween(190, easing = IosEase), 0.7f, TransformOrigin(0f, 1f))
                     ) {
                         if (tab != null) MenuCard(tab, onClose = { menuOpen = false }, onPanel = { panel = it }, onFind = { find = ""; menuOpen = false })
                     }
@@ -353,8 +356,8 @@ fun BrowserScreen(onSync: () -> Unit) {
                 val shown = panel ?: lastPanel
                 AnimatedVisibility(
                     visible = panel != null,
-                    enter = fadeIn(tween(200)) + scaleIn(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow), 0.92f),
-                    exit = fadeOut(tween(140)) + scaleOut(tween(170), 0.95f)
+                    enter = fadeIn(tween(220, easing = IosEase)) + slideInVertically(iosSpring()) { it / 6 } + scaleIn(iosSpring(), 0.94f, TransformOrigin(0.5f, 1f)),
+                    exit = fadeOut(tween(200, easing = IosEase)) + slideOutVertically(tween(280, easing = IosEase)) { it / 5 } + scaleOut(tween(280, easing = IosEase), 0.96f, TransformOrigin(0.5f, 1f))
                 ) {
                     Panel(when (shown) {
                         "bookmarks" -> t("Yer imleri", "Bookmarks"); "history" -> t("Geçmiş", "History")
@@ -384,7 +387,7 @@ fun BrowserScreen(onSync: () -> Unit) {
         // Diyaloglar
         var crash by remember { mutableStateOf(takeCrash(ctx)) }
         crash?.let { txt ->
-            AlertDialog(
+            IosDialog(
                 onDismissRequest = { crash = null },
                 title = { Text(t("Önceki çökme", "Previous crash")) },
                 text = { Text(txt.take(1500), fontSize = 11.sp) },
@@ -396,7 +399,7 @@ fun BrowserScreen(onSync: () -> Unit) {
             )
         }
         Host.permAsk?.let { p ->
-            AlertDialog(
+            IosDialog(
                 onDismissRequest = { p.deny(); Host.permAsk = null },
                 title = { Text(hostOf(p.origin).ifBlank { p.origin }) },
                 text = { Text(t("Bu site ${p.what} erişimi istiyor.", "This site wants to use your ${p.what}.")) },
@@ -404,8 +407,9 @@ fun BrowserScreen(onSync: () -> Unit) {
                 dismissButton = { TextButton({ Host.permAsk = null; p.deny() }) { Text(t("Reddet", "Deny")) } }
             )
         }
+        Host.dlPrompt?.let { p -> DownloadPrompt(p) { Host.dlPrompt = null } }
         Host.linkMenu?.let { link ->
-            AlertDialog(
+            IosDialog(
                 onDismissRequest = { Host.linkMenu = null },
                 title = { Text(link, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) },
                 text = {
@@ -482,7 +486,7 @@ private fun BottomBarImpl(tab: Tab, mode: Int, setEditing: (Boolean) -> Unit, on
     }
 
     if (editing) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.animateContentSize(iosSpring()).padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var online by remember { mutableStateOf<List<String>>(emptyList()) }
             LaunchedEffect(tv.text) {
                 val q = tv.text.trim()
@@ -709,7 +713,7 @@ private fun BoxScope.StartPageContent(incognito: Boolean, onSearch: () -> Unit) 
         online = fetchSuggestions(s)
     }
     val go = { s: String -> if (s.isNotBlank()) { Host.open(s); q = TextFieldValue("") } }
-    Column(Modifier.align(Alignment.Center).imePadding().verticalScroll(rememberScrollState()).fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.align(Alignment.Center).imePadding().verticalScroll(rememberScrollState()).fillMaxWidth().animateContentSize(iosSpring()).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (incognito) {
             Icon(Icons.Filled.VisibilityOff, null, tint = fg.copy(alpha = 0.9f), modifier = Modifier.size(54.dp))
             Spacer(Modifier.height(12.dp))
@@ -922,11 +926,11 @@ private fun HistoryPanel(onOpen: (String) -> Unit) {
     }
 }
 
-private class Dl(val id: Long, val title: String, val status: Int, val total: Long, val done: Long, val mime: String?, val src: String, val ts: Long)
+private class Dl(val id: Long, val title: String, val status: Int, val total: Long, val done: Long, val mime: String?, val src: String, val ts: Long, val task: DlTask? = null)
 private sealed class DlRow { class Head(val label: String) : DlRow(); class Item(val d: Dl) : DlRow() }
 
 private fun dlKind(d: Dl): String {
-    val m = d.mime ?: ""
+    val m = d.mime ?: (try { java.net.URLConnection.guessContentTypeFromName(d.title) } catch (_: Throwable) { null }) ?: ""
     return when {
         m.startsWith("audio") -> "audio"
         m.startsWith("video") -> "video"
@@ -970,38 +974,16 @@ private fun DlThumb(uri: android.net.Uri?, modifier: Modifier) {
 private fun DownloadsPanel(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val fg = Color.White
-    val dm = remember { ctx.getSystemService(Context.DOWNLOAD_SERVICE) as android.app.DownloadManager }
-    var list by remember { mutableStateOf(emptyList<Dl>()) }
     var filter by remember { mutableStateOf("all") }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var openMenu by remember { mutableStateOf<Long?>(null) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(searching) { if (searching) { try { focus.requestFocus() } catch (_: Throwable) {} } }
-    LaunchedEffect(Unit) {
-        while (true) {
-            val out = mutableListOf<Dl>()
-            try {
-                dm.query(android.app.DownloadManager.Query()).use { c ->
-                    fun col(n: String) = c.getColumnIndexOrThrow(n)
-                    while (c.moveToNext()) {
-                        out += Dl(
-                            c.getLong(col(android.app.DownloadManager.COLUMN_ID)),
-                            c.getString(col(android.app.DownloadManager.COLUMN_TITLE)) ?: "",
-                            c.getInt(col(android.app.DownloadManager.COLUMN_STATUS)),
-                            c.getLong(col(android.app.DownloadManager.COLUMN_TOTAL_SIZE_BYTES)),
-                            c.getLong(col(android.app.DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
-                            c.getString(col(android.app.DownloadManager.COLUMN_MEDIA_TYPE)),
-                            hostOf(c.getString(col(android.app.DownloadManager.COLUMN_URI)) ?: ""),
-                            c.getLong(col(android.app.DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP))
-                        )
-                    }
-                }
-            } catch (_: Throwable) {}
-            list = out.sortedByDescending { it.ts }
-            kotlinx.coroutines.delay(1000)
-        }
-    }
+    val list = Downloader.items.map { x ->
+        Dl(x.id, x.name, when (x.status) { DlStatus.DONE -> 8; DlStatus.PAUSED -> 4; DlStatus.FAILED, DlStatus.CANCELED -> 16; else -> 2 },
+            x.total, x.done, x.mime, if (x.incognito) t("Gizli", "Incognito") else hostOf(x.url), x.ts, x)
+    }.sortedByDescending { it.ts }
     val used = list.filter { it.status == android.app.DownloadManager.STATUS_SUCCESSFUL }.sumOf { it.total.coerceAtLeast(0) }
     val total = remember { try { val st = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path); st.blockCountLong * st.blockSizeLong } catch (_: Throwable) { 0L } }
     val shown = list.filter { d ->
@@ -1045,33 +1027,42 @@ private fun DownloadsPanel(onClose: () -> Unit) {
         if (rows.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(t("İndirme yok", "No downloads"), color = fg.copy(alpha = 0.7f)) }
         } else LazyColumn(contentPadding = PaddingValues(start = 14.dp, end = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(rows) { r ->
+            items(rows, key = { r -> when (r) { is DlRow.Head -> "h" + r.label; is DlRow.Item -> "i" + r.d.id } }) { r ->
+              Box(Modifier.animateItem()) {
                 when (r) {
                     is DlRow.Head -> Text(r.label, color = fg, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp, start = 4.dp))
-                    is DlRow.Item -> DlItem(r.d, dm, openMenu == r.d.id, { openMenu = if (openMenu == r.d.id) null else r.d.id })
+                    is DlRow.Item -> DlItem(r.d, openMenu == r.d.id, { openMenu = if (openMenu == r.d.id) null else r.d.id })
                 }
+              }
             }
         }
     }
 }
 
 @Composable
-private fun DlItem(d: Dl, dm: android.app.DownloadManager, menuOpen: Boolean, toggleMenu: () -> Unit) {
+private fun DlItem(d: Dl, menuOpen: Boolean, toggleMenu: () -> Unit) {
     val ctx = LocalContext.current
     val fg = Color.White
-    val ok = d.status == android.app.DownloadManager.STATUS_SUCCESSFUL
+    val tk = d.task ?: return
+    val st = tk.status
+    val ok = st == DlStatus.DONE
     val kind = dlKind(d)
-    val uri = remember(d.id, ok) { if (!ok) null else { try { dm.getUriForDownloadedFile(d.id) } catch (_: Throwable) { null } } }
-    fun open() {
-        try { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, d.mime ?: "*/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {}
+    val uri = remember(tk.uri) { tk.uri?.let { android.net.Uri.parse(it) } }
+    fun open() { Downloader.open(ctx, tk) }
+    val prog = if (tk.total > 0) "${fmtSize(tk.done)} / ${fmtSize(tk.total)} (${(tk.done * 100 / tk.total)}%)" else fmtSize(tk.done)
+    val eta = if (st == DlStatus.RUNNING && tk.speed > 0 && tk.total > tk.done) {
+        val s = (tk.total - tk.done) / tk.speed
+        " • " + (if (s >= 3600) "${s / 3600} sa ${(s % 3600) / 60} dk" else if (s >= 60) "${s / 60} dk ${s % 60} sn" else "$s sn")
+    } else ""
+    val sub = when (st) {
+        DlStatus.DONE -> fmtSize(if (tk.total > 0) tk.total else tk.done) + (if (d.src.isNotBlank()) " • ${d.src}" else "")
+        DlStatus.FAILED -> t("Başarısız", "Failed") + (if (tk.error.isNotBlank()) ": ${tk.error}" else "") + " • " + prog
+        DlStatus.PAUSED -> t("Duraklatıldı", "Paused") + " • " + prog
+        DlStatus.QUEUED -> t("Sırada…", "Queued…")
+        else -> prog + (if (tk.speed > 0) " • ${fmtSize(tk.speed)}/s" else "") + eta
     }
-    val sub = when (d.status) {
-        android.app.DownloadManager.STATUS_SUCCESSFUL -> fmtSize(d.total) + (if (d.src.isNotBlank()) " • ${d.src}" else "")
-        android.app.DownloadManager.STATUS_FAILED -> t("Başarısız", "Failed")
-        android.app.DownloadManager.STATUS_PAUSED -> t("Duraklatıldı", "Paused")
-        else -> if (d.total > 0) "${fmtSize(d.done)} / ${fmtSize(d.total)} (${(d.done * 100 / d.total)}%)" else t("İndiriliyor…", "Downloading…")
-    }
-    Column(Modifier.fillMaxWidth().glass(CardShape)) {
+    val showBar = (st == DlStatus.RUNNING || st == DlStatus.PAUSED || st == DlStatus.FAILED) && tk.total > 0
+    Column(Modifier.fillMaxWidth().glass(CardShape).animateContentSize(iosSpring())) {
         if (kind == "image" && ok) {
             DlThumb(uri, Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)).clickable { open() })
         }
@@ -1084,28 +1075,72 @@ private fun DlItem(d: Dl, dm: android.app.DownloadManager, menuOpen: Boolean, to
                 Spacer(Modifier.width(14.dp))
             }
             Column(Modifier.weight(1f)) {
-                Text(d.title, color = fg, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (d.status == android.app.DownloadManager.STATUS_RUNNING && d.total > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (tk.incognito) { Icon(Icons.Filled.VisibilityOff, null, tint = fg.copy(alpha = 0.7f), modifier = Modifier.size(14.dp)); Spacer(Modifier.width(5.dp)) }
+                    Text(d.title, color = fg, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Text(sub, color = fg.copy(alpha = 0.65f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (showBar) {
                     Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth().height(3.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
-                        Box(Modifier.fillMaxWidth((d.done.toFloat() / d.total).coerceIn(0f, 1f)).height(3.dp).background(Accent))
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f))) {
+                        Box(Modifier.fillMaxWidth((tk.done.toFloat() / tk.total).coerceIn(0f, 1f)).height(4.dp).background(if (st == DlStatus.RUNNING) Accent else fg.copy(alpha = 0.5f)))
                     }
                 }
             }
             Spacer(Modifier.width(8.dp))
-            GlassButton(Icons.Filled.MoreVert, t("Seçenekler", "Options"), 40.dp, onClick = toggleMenu)
+            if (st == DlStatus.RUNNING && tk.resumable) GlassButton(Icons.Filled.Pause, t("Duraklat", "Pause"), 40.dp) { Downloader.pause(tk) }
+            else if ((st == DlStatus.PAUSED || st == DlStatus.FAILED) && tk.kind == 0) GlassButton(Icons.Filled.PlayArrow, t("Devam et", "Resume"), 40.dp) { Downloader.resume(tk) }
+            else GlassButton(Icons.Filled.MoreVert, t("Seçenekler", "Options"), 40.dp, onClick = toggleMenu)
         }
-        if (menuOpen) {
+        AnimatedVisibility(
+            visible = st == DlStatus.RUNNING || st == DlStatus.PAUSED || st == DlStatus.QUEUED || st == DlStatus.FAILED || menuOpen,
+            enter = androidx.compose.animation.expandVertically(iosSpring()) + fadeIn(tween(200)),
+            exit = androidx.compose.animation.shrinkVertically(tween(220, easing = IosEase)) + fadeOut(tween(140))
+        ) {
             Row(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (ok) GlassPill(t("Aç", "Open"), height = 38.dp) { open() }
-                if (ok && uri != null) GlassPill(t("Paylaş", "Share"), height = 38.dp) {
-                    try { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(d.mime ?: "*/*").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {}
-                }
-                GlassPill(t("Sil", "Delete"), height = 38.dp) { dm.remove(d.id) }
+                if (ok && uri != null) GlassPill(t("Paylaş", "Share"), height = 38.dp) { Downloader.share(ctx, tk) }
+                GlassPill(if (ok) t("Listeden sil", "Remove") else t("İptal", "Cancel"), height = 38.dp) { Downloader.cancel(tk) }
             }
         }
     }
+}
+
+@Composable
+private fun DownloadPrompt(p: DlPrompt, onDone: () -> Unit) {
+    var name by remember { mutableStateOf(p.name) }
+    var edited by remember { mutableStateOf(false) }
+    var probe by remember { mutableStateOf<Probe?>(null) }
+    var probing by remember { mutableStateOf(p.req.kind == 0) }
+    LaunchedEffect(p) {
+        if (p.req.kind == 0) {
+            val r = withContext(Dispatchers.IO) { Downloader.probe(p.req) }
+            probe = r; probing = false
+            if (r?.name != null && !edited) name = r.name
+        }
+    }
+    val info = when {
+        probing -> t("Dosya bilgisi alınıyor…", "Getting file info…")
+        probe == null -> if (p.req.kind == 0) t("Boyut bilinmiyor", "Size unknown") else t("Sayfadaki dosya", "File from the page")
+        probe!!.total > 0 -> Downloader.humanSize(probe!!.total) + " • " + (if (probe!!.resumable) t("hızlı (çoklu bağlantı) ve devam ettirilebilir", "fast (multi-connection) and resumable") else t("tek bağlantı", "single connection"))
+        else -> t("Boyut bilinmiyor", "Size unknown")
+    }
+    IosDialog(
+        onDismissRequest = onDone,
+        title = { Text(t("İndir", "Download")) },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(value = name, onValueChange = { name = it; edited = true }, singleLine = true,
+                    label = { Text(t("Dosya adı", "File name")) })
+                Spacer(Modifier.height(10.dp))
+                Text(info, fontSize = 13.sp)
+                if (p.req.kind == 0) Text(hostOf(p.req.url), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+                if (p.req.incognito) Text(t("Gizli sekme: indirme listede kaydedilmez.", "Incognito: this download is not saved in the list."), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        },
+        confirmButton = { TextButton({ Downloader.begin(p.req, Downloader.sanitize(name), p.wv, probe); onDone() }) { Text(t("İndir", "Download")) } },
+        dismissButton = { TextButton(onDone) { Text(t("İptal", "Cancel")) } }
+    )
 }
 
 private fun fmtSize(b: Long): String = when {
@@ -1313,7 +1348,7 @@ private fun SettingsPanel(onSync: () -> Unit) {
     val ctx = LocalContext.current
     val fg = Color.White
     @Composable fun card(content: @Composable () -> Unit) {
-        Column(Modifier.fillMaxWidth().glass(CardShape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+        Column(Modifier.fillMaxWidth().glass(CardShape).animateContentSize(iosSpring()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
     }
     @Composable fun toggle(label: String, v: Boolean, on: (Boolean) -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1385,6 +1420,10 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 toggle(t("WebRTC IP sızıntısını engelle (görüşmeler yavaşlayabilir)", "Prevent WebRTC IP leak (calls may be slower)"), Store.webrtcRelay) { Store.webrtcRelay = it }
                 toggle(t("Çıkışta çerez ve geçmişi sil", "Clear cookies and history on exit"), Store.clearOnExit) { Store.clearOnExit = it }
                 Text(t("Değişiklikler yeni açılan sayfalarda ve sekmelerde geçerli olur. Bu oturumda engellenen istek: ${Privacy.blockedTotal}", "Changes apply to newly opened pages and tabs. Requests blocked this session: ${Privacy.blockedTotal}"), color = fg.copy(alpha = 0.6f), fontSize = 12.sp)
+                Text(t("İndirmeler", "Downloads"), color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
+                toggle(t("İndirmeden önce dosya adını sor", "Ask for file name before downloading"), Store.askDownload) { Store.askDownload = it }
+                Text(t("Hızlı indirme: paralel bağlantı sayısı", "Fast download: parallel connections"), color = fg.copy(alpha = 0.7f), fontSize = 13.sp)
+                chips(listOf("1", "4", "8", "16"), listOf(1, 4, 8, 16).indexOf(Store.dlConnections)) { Store.dlConnections = listOf(1, 4, 8, 16)[it] }
                 action(t("Çerezleri ve site verilerini şimdi sil", "Clear cookies and site data now")) { Privacy.wipe(false); Toast.makeText(ctx, t("Silindi", "Cleared"), Toast.LENGTH_SHORT).show() }
             }
         }
@@ -1417,6 +1456,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.28", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.30", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

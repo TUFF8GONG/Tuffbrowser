@@ -1,5 +1,27 @@
 package com.tuff.browser
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,11 +43,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -75,4 +101,53 @@ fun Modifier.bubble(enabled: Boolean = true, onClick: () -> Unit): Modifier = co
     val sy = animateFloatAsState(if (pressed) 0.84f else 1f, spec, label = "bsy").value
     this.clickable(interactionSource = src, indication = null, enabled = enabled, onClick = onClick)
         .graphicsLayer { scaleX = sx; scaleY = sy }
+}
+
+// ---------------------------------------------------------------- iOS tarzı hareket
+
+/** iOS'un sayfa geçişlerindeki yumuşak "yavaşlayarak oturma" eğrisi. */
+val IosEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+/** Hafif yaylanan genel geçiş (paneller, genişleyen bölümler). */
+fun <T> iosSpring() = spring<T>(dampingRatio = 0.82f, stiffness = 380f)
+/** Biraz aşırıya kaçıp oturan "pop" (menü, diyalog, baloncuk). */
+fun <T> iosPop() = spring<T>(dampingRatio = 0.66f, stiffness = 420f)
+
+/** iOS uyarı penceresi: ekrana 1.1x'ten küçülerek oturur, arka plan solarak kararır. */
+@Composable
+fun IosDialog(
+    onDismissRequest: () -> Unit,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    confirmButton: @Composable () -> Unit = {},
+    dismissButton: (@Composable () -> Unit)? = null,
+) {
+    var shown by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { shown = true }
+    Dialog(onDismissRequest = { scope.launch { shown = false; delay(150); onDismissRequest() } }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        AnimatedVisibility(
+            visible = shown,
+            enter = fadeIn(tween(160)) + scaleIn(iosPop(), 1.12f),
+            exit = fadeOut(tween(140)) + scaleOut(tween(150), 0.94f)
+        ) {
+            val dark = Store.effective != ThemeMode.LIGHT
+            val fg = if (dark) Color.White else Color(0xFF111114)
+            val bg = if (dark) androidx.compose.ui.graphics.lerp(themeBase(), Color.White, 0.09f) else Color(0xFFF7F7FA)
+            CompositionLocalProvider(LocalContentColor provides fg) {
+                Column(
+                    Modifier.padding(horizontal = 32.dp).widthIn(max = 420.dp)
+                        .clip(RoundedCornerShape(26.dp)).background(bg)
+                        .border(0.8.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) 0.30f else 0.9f), Color.White.copy(alpha = 0.05f))), RoundedCornerShape(26.dp))
+                        .padding(start = 22.dp, end = 14.dp, top = 22.dp, bottom = 10.dp)
+                ) {
+                    if (title != null) { androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontSize = 18.sp, fontWeight = FontWeight.SemiBold)) { title() }; Spacer(Modifier.height(10.dp)) }
+                    if (text != null) { Box(Modifier.padding(end = 8.dp)) { text() }; Spacer(Modifier.height(8.dp)) }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        if (dismissButton != null) dismissButton()
+                        confirmButton()
+                    }
+                }
+            }
+        }
+    }
 }

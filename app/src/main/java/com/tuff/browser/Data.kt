@@ -54,6 +54,8 @@ object Store {
     var trimReferrer by mutableStateOf(true)         // Referer'i alan adına kısalt
     var fingerprint by mutableStateOf(false)          // parmak izi azaltma
     var webrtcRelay by mutableStateOf(false)         // WebRTC yerel IP sızıntısını engelle
+    var askDownload by mutableStateOf(true)          // indirmeden önce dosya adı/onay sor
+    var dlConnections by mutableStateOf(8)           // paralel bağlantı sayısı
     var clearOnExit by mutableStateOf(false)         // çıkışta çerez/geçmişi sil
     var liftFixed by mutableStateOf(true)     // sabit alt öğeleri çubuğun üstüne taşı
     var glassMode by mutableStateOf(0)        // 0 canlı, 1 anlık görüntü
@@ -82,6 +84,8 @@ object Store {
         fingerprint = prefs.getBoolean("pfp2", false)
         webrtcRelay = prefs.getBoolean("prtc", false)
         clearOnExit = prefs.getBoolean("pclear", false)
+        askDownload = prefs.getBoolean("askDl", true)
+        dlConnections = prefs.getInt("dlConn", 8).coerceIn(1, 16)
         glassMode = prefs.getInt("glassMode", 0).coerceIn(0, 1)
         liftFixed = prefs.getBoolean("liftFixed", true)
         desktopDefault = prefs.getBoolean("desktop", false)
@@ -112,7 +116,7 @@ object Store {
     fun savePrefs() {
         prefs.edit().putInt("engine", searchEngine).putBoolean("lens", lens).putInt("glassMode", glassMode).putBoolean("liftFixed", liftFixed).putBoolean("desktop", desktopDefault)
             .putBoolean("p3c2", blockThirdCookies).putBoolean("ptrk", trackerBlock).putBoolean("pstrip", stripParams).putBoolean("pgpc", gpc)
-            .putBoolean("phttps", httpsOnly).putBoolean("pref", trimReferrer).putBoolean("pfp2", fingerprint).putBoolean("prtc", webrtcRelay).putBoolean("pclear", clearOnExit)
+            .putBoolean("phttps", httpsOnly).putBoolean("pref", trimReferrer).putBoolean("pfp2", fingerprint).putBoolean("prtc", webrtcRelay).putBoolean("pclear", clearOnExit).putBoolean("askDl", askDownload).putInt("dlConn", dlConnections)
             .putBoolean("forceDark", forceDark).putInt("theme", theme).putString("themeMode", themeMode.name).putString("home", homepage)
             .putLong("lastSync", lastSync).putBoolean("syncOn", syncOn).apply()
     }

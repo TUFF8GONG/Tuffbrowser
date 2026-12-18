@@ -89,6 +89,7 @@ object Host {
     const val INCOG_PROFILE = "incognito"
     var voiceSearch: (() -> Unit)? = null
     var lensSearch: (() -> Unit)? = null
+    var dlPrompt by mutableStateOf<DlPrompt?>(null)
 
     fun newTab(url: String = "", select: Boolean = true, incognito: Boolean = false): Tab {
         val t = Tab(nextId++, url, incognito)
@@ -360,8 +361,12 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
         }
     }
 
+    wv.addJavascriptInterface(Downloader.bridge, "__tuffDl")
     wv.setDownloadListener { url, ua, cd, mime, _ ->
-        startDownload(ctx, url, ua, cd, mime)
+        val kind = when { url.startsWith("blob:") -> 1; url.startsWith("data:") -> 2; else -> 0 }
+        val rq = DlReq(url, ua, tab.url.takeIf { it.startsWith("http") }, mime, cd, tab.incognito, kind)
+        val nm = Downloader.guessName(rq)
+        if (Store.askDownload) Host.dlPrompt = DlPrompt(rq, nm, wv) else Downloader.begin(rq, nm, wv, null)
     }
     wv.setOnLongClickListener {
         val r = wv.hitTestResult
@@ -375,31 +380,6 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
     }
     return wv
 }
-
-fun startDownload(ctx: Context, url: String, ua: String?, cd: String?, mime: String?) {
-    if (url.startsWith("blob:") || url.startsWith("data:")) {
-        Toast.makeText(ctx, t("Bu indirme türü desteklenmiyor", "This kind of download isn't supported"), Toast.LENGTH_SHORT).show(); return
-    }
-    fun go() {
-        try {
-            val name = URLUtil.guessFileName(url, cd, mime)
-            val req = DownloadManager.Request(Uri.parse(url))
-                .setMimeType(mime)
-                .addRequestHeader("User-Agent", ua ?: "")
-                .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            (ctx.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-            Toast.makeText(ctx, t("İndiriliyor: ", "Downloading: ") + name, Toast.LENGTH_SHORT).show()
-        } catch (e: Throwable) {
-            Toast.makeText(ctx, t("İndirilemedi", "Download failed"), Toast.LENGTH_SHORT).show()
-        }
-    }
-    if (Build.VERSION.SDK_INT <= 28) {
-        Host.requestPermissions?.invoke(arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (ok) go() } ?: go()
-    } else go()
-}
-
 
 /** Sayfadaki "position:fixed; bottom:…" öğeleri (çerez penceresi, sohbet balonu…) cam çubuğun üstünde kalsın diye yukarı iter. */
 private const val BAR_JS = """(function(b){
