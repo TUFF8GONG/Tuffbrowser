@@ -384,18 +384,30 @@ fun createWebView(ctx: Context, tab: Tab): WebView {
 /** Sayfadaki "position:fixed; bottom:…" öğeleri (çerez penceresi, sohbet balonu…) cam çubuğun üstünde kalsın diye yukarı iter. */
 private const val BAR_JS = """(function(b){
  if(window.__tuffBar){window.__tuffBar(b);return;}
- var pend=false,has=false;
- function one(el){
-  var cs=getComputedStyle(el);
-  if(cs.position!=='fixed'||cs.display==='none'||cs.visibility==='hidden'||cs.opacity==='0')return;
-  var r=el.getBoundingClientRect(),h=window.innerHeight;
-  // Alt kenara yapışan, tam ekran olmayan öğe (çerez kutusu, "Kaydol" düğmesi, sohbet balonu…); bottom/top/transform fark etmez
-  if(r.height>20&&r.width>40&&r.height<h*0.5&&r.bottom>=h-6&&r.top<h)has=true;
+ var pend=false;
+ // Ekranın alt kenarındaki noktalardan yukarı doğru bakar: sabit (fixed) ya da yapışkan (sticky) bir ata varsa alta yapışık öğe vardır.
+ function scan(){
+  pend=false;var has=false,h=window.innerHeight,w=window.innerWidth;
+  var pts=[[w*0.5,h-3],[w*0.2,h-3],[w*0.8,h-3],[w*0.5,h-26],[w*0.5,h-48]];
+  try{
+   for(var k=0;k<pts.length&&!has;k++){
+    var els=document.elementsFromPoint(pts[k][0],pts[k][1]);
+    for(var i=0;i<els.length&&!has;i++){
+     for(var n=els[i];n&&n!==document.documentElement&&!has;n=n.parentElement){
+      var cs=getComputedStyle(n);
+      if((cs.position==='fixed'||cs.position==='sticky')&&cs.display!=='none'&&cs.visibility!=='hidden'&&cs.opacity!=='0'){
+       var r=n.getBoundingClientRect();
+       if(r.height>20&&r.width>40&&r.height<h*0.5&&r.bottom>=h-6&&r.top<h)has=true;
+      }
+     }
+    }
+   }
+  }catch(e){}
+  window.__tuffHas=has?1:0;
  }
- function scan(){pend=false;has=false;var all=document.body?document.body.getElementsByTagName('*'):[];for(var i=0;i<all.length&&i<4000;i++){try{one(all[i])}catch(e){}}window.__tuffHas=has?1:0;}
  function sched(){if(!pend){pend=true;setTimeout(scan,250);}}
  try{new MutationObserver(sched).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style','class']});}catch(e){}
- try{window.addEventListener('resize',sched);}catch(e){}
+ try{window.addEventListener('resize',sched);window.addEventListener('scroll',sched,{passive:true});}catch(e){}
  window.__tuffBar=function(n){scan();};
  scan();
 })(__BAR__);"""

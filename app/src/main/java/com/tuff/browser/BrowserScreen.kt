@@ -235,6 +235,7 @@ fun BrowserScreen(onSync: () -> Unit) {
         while (true) {
             kotlinx.coroutines.delay(700L)
             val t = Host.current ?: continue
+            if (panel != null || Host.dlPrompt != null) continue
             if (!Store.liftFixed) { t.hasFixed = false; continue }
             try { t.webView?.evaluateJavascript("(window.__tuffHas|0)") { r -> t.hasFixed = (r == "1") } } catch (_: Throwable) {}
         }
@@ -244,6 +245,7 @@ fun BrowserScreen(onSync: () -> Unit) {
         while (true) {
             kotlinx.coroutines.delay(900L)
             val t = Host.current ?: continue
+            if (panel != null || Host.dlPrompt != null) continue
             try {
                 t.webView?.evaluateJavascript(COLOR_JS) { r ->
                     val p = r?.trim('"')?.split(',')?.mapNotNull { it.toIntOrNull() }
@@ -356,12 +358,14 @@ fun BrowserScreen(onSync: () -> Unit) {
                         "downloads" -> t("İndirilenler", "Downloads"); "settings" -> t("Ayarlar", "Settings")
                         else -> t("Sekmeler", "Tabs")
                     }, onClose = { panel = null }, wide = shown == "tabs", header = shown != "downloads") {
-                        when (shown) {
-                            "bookmarks" -> BookmarksPanel(onOpen = { Host.open(it); panel = null }, onSync = onSync)
-                            "history" -> HistoryPanel(onOpen = { Host.open(it); panel = null })
-                            "downloads" -> DownloadsPanel(onClose = { panel = null })
-                            "settings" -> SettingsPanel(onSync = onSync)
-                            "tabs" -> TabsPanel(onClose = { panel = null })
+                        CompositionLocalProvider(LocalLiteGlass provides (shown != "tabs")) {
+                            when (shown) {
+                                "bookmarks" -> BookmarksPanel(onOpen = { Host.open(it); panel = null }, onSync = onSync)
+                                "history" -> HistoryPanel(onOpen = { Host.open(it); panel = null })
+                                "downloads" -> DownloadsPanel(onClose = { panel = null })
+                                "settings" -> SettingsPanel(onSync = onSync)
+                                "tabs" -> TabsPanel(onClose = { panel = null })
+                            }
                         }
                     }
                 }
@@ -1454,6 +1458,6 @@ private fun SettingsPanel(onSync: () -> Unit) {
                 }
             }
         }
-        item { Text("TuffBrowser 0.1.32", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+        item { Text("TuffBrowser 0.1.33", color = fg.copy(alpha = 0.5f), fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
     }
 }

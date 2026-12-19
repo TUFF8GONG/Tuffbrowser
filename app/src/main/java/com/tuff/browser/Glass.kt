@@ -36,6 +36,8 @@ import com.kyant.backdrop.effects.vibrancy
 val LocalIsDark = staticCompositionLocalOf { true }
 /** Cam yüzeylerin örnekleyeceği arka plan (web içeriği). Cam yüzeyler bu katmanın KARDEŞİ olmalı, içinde değil. */
 val LocalBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
+/** Uzun kaydırılan listelerde (Ayarlar, Geçmiş…) yüzlerce bulanıklık yerine düz yarı saydam cam çizilir: kaydırma akıcı kalır. */
+val LocalLiteGlass = staticCompositionLocalOf { false }
 
 val Accent: Color get() = when (Store.effective) {
     ThemeMode.RED -> Color(0xFFFF6B6B)
@@ -80,7 +82,7 @@ fun Modifier.glass(shape: CornerBasedShape = CircleShape): Modifier {
     } else Color(0xFFF7F7FA)
     val edgeTop = if (dark) Color.White.copy(alpha = 0.40f) else Color.White
     val edgeBottom = if (dark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.08f)
-    val real = bd != null && Store.lens && Build.VERSION.SDK_INT >= 31
+    val real = bd != null && Store.lens && Build.VERSION.SDK_INT >= 31 && !LocalLiteGlass.current
     return if (real) {
         this.drawBackdrop(
             backdrop = bd!!,
